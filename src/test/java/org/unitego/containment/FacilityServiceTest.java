@@ -117,6 +117,7 @@ class FacilityServiceTest {
 		when(player.isAlive()).thenReturn(true);
 		when(player.getRandom()).thenReturn(RandomSource.create(7));
 		when(player.getInventory()).thenReturn(inventory);
+		when(player.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 		when(player.getPersistentData()).thenReturn(new CompoundTag());
 		when(inventory.getMaxStackSize()).thenReturn(64);
 		Arrays.fill(slots, ItemStack.EMPTY);
@@ -394,7 +395,6 @@ class FacilityServiceTest {
 			var random = mock(RandomSource.class);
 			when(random.nextDouble()).thenReturn(0.5);
 			when(player.getRandom()).thenReturn(random);
-			when(player.getMainHandItem()).thenReturn(ItemStack.EMPTY);
 			when(player.getEyePosition()).thenReturn(Vec3.ZERO);
 			when(player.getViewVector(1)).thenReturn(new Vec3(0, 0, 1));
 			when(specimen.getEyePosition()).thenReturn(new Vec3(0, 0, 2));

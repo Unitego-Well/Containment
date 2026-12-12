@@ -82,6 +82,7 @@ class IndependentWorldTest {
 			remains = snapshot.getUUID();
 			var player = server.createPlayer(profile);
 			player.setPos(Vec3.atBottomCenterOf(CORE.south(2)));
+			if (ModList.get().isLoaded("ego_equipment")) checkFollowUps(server, player);
 			place(player, CORE, FacilityBlocks.CORE.get());
 			var core = assertInstanceOf(StationNode.class, level.getBlockEntity(CORE));
 			assertTrue(core.accessible(player));
@@ -128,6 +129,27 @@ class IndependentWorldTest {
 			var snapshot = assertInstanceOf(Remains.class, server.overworld().getEntity(remains));
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
+		}
+	}
+
+	private static void checkFollowUps(HeadlessTestServer server, ServerPlayer player) {
+		var level = server.overworld();
+		var item = BuiltInRegistries.ITEM.getOptional(Identifier.parse("lobecorp:amita_weapon")).orElseThrow();
+		for (boolean replace : new boolean[]{false, true}) {
+			var target = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
+			assertNotNull(target);
+			target.setNoAi(true);
+			target.setNoGravity(true);
+			target.setPos(player.position().add(0, 0, 2));
+			assertTrue(level.addFreshEntity(target));
+			player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item));
+			float initial = target.getHealth();
+			assertTrue(target.hurtServer(level, player.damageSources().playerAttack(player), 1));
+			assertEquals(initial - 1, target.getHealth());
+			if (replace) player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item));
+			server.tick(3);
+			assertEquals(initial - (replace ? 1 : 3), target.getHealth());
+			target.discard();
 		}
 	}
 
