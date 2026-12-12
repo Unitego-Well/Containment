@@ -114,7 +114,7 @@ final class SpecimenIntake {
 	}
 
 	static boolean place(ServerPlayer actor, StationNode node, ItemStack stack) {
-		if (!node.accessible(actor) || node.claim() != null || node.facility() == null) return false;
+		if (!node.accessible(actor) || node.claim() != null || node.recovering() || node.facility() == null) return false;
 		var egg = stack.get(FacilityBlocks.TOKEN.get());
 		if (egg == null || egg.origin().filter(origin -> !origin.equals(node.link().position())).isPresent()
 				|| egg.unit().filter(id -> !id.equals(node.link().unit())).isPresent()) return false;
@@ -141,25 +141,58 @@ final class SpecimenIntake {
 				if (!report.isEmpty() || !specimen.getUUID().equals(egg.specimen()) || !specimen.isAlive()) return false;
 				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(server).relocationCooldown());
 			}
-			var bounds = room.bounds();
-			for (var position : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
-					BlockPos.containing(bounds.maxX - 1, bounds.maxY - 1, bounds.maxZ - 1))) {
-				if (!room.inside(position) || room.inside(position.below())) continue;
-				specimen.absSnapTo(position.getX() + 0.5, position.getY(), position.getZ() + 0.5, 0, 0);
-				if (!level.noCollision(specimen)) continue;
-				if (!level.addFreshEntity(specimen)) break;
-				if (!node.assign(specimen, service, egg.version())) break;
-				placed = true;
-				intake.finish(egg);
-				stack.shrink(1);
-				ledger.setDirty();
-				return true;
-			}
-			specimen.discard();
-			return false;
+			placed = spawn(level, node, service, room, specimen, egg.version());
+			if (!placed) return false;
+			intake.finish(egg);
+			stack.shrink(1);
+			ledger.setDirty();
+			return true;
 		} finally {
 			if (!placed) intake.restore(egg);
 		}
+	}
+
+	static void recover(ServerLevel level, StationNode node, LegacyFacilities.Recovery pending) {
+		var service = FacilityService.find(level.getServer()).orElseThrow();
+		var species = pending.species();
+		if (service.program(species).isEmpty() && service.tool(species).isEmpty()) return;
+		var room = FacilityRoom.scan(level, node);
+		if (room == null || room.open() || !room.loaded(level)) return;
+		var occupants = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity -> {
+			var id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+			return entity.isAlive() && room.inside(entity.blockPosition()) && (service.program(id).isPresent() || service.tool(id).isPresent());
+		});
+		if (pending.entity().isPresent()) {
+			if (occupants.size() != 1) return;
+			var subject = occupants.getFirst();
+			if (!subject.getUUID().equals(pending.entity().get()) || !species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType()))) return;
+			var data = subject.getPersistentData();
+			if (data.getLongOr("containment:version", 0) > node.version()
+					|| data.read("containment:core", StationNode.Link.CODEC).filter(link -> !link.equals(node.link())).isPresent()) return;
+			node.assign(subject, service, node.version());
+		} else if (occupants.isEmpty()) {
+			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(species).orElse(null);
+			if (type == null || type == EntityType.PLAYER || type == Employees.TYPE.get() || !type.canSummon()) return;
+			if (type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity subject) {
+				subject.setUUID(pending.specimen());
+				spawn(level, node, service, room, subject, node.version());
+			}
+		}
+	}
+
+	private static boolean spawn(ServerLevel level, StationNode node, FacilityService service, FacilityRoom room, LivingEntity specimen, long version) {
+		var bounds = room.bounds();
+		for (var position : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
+				BlockPos.containing(bounds.maxX - 1, bounds.maxY - 1, bounds.maxZ - 1))) {
+			if (!room.inside(position) || room.inside(position.below())) continue;
+			specimen.absSnapTo(position.getX() + 0.5, position.getY(), position.getZ() + 0.5, 0, 0);
+			if (!level.noCollision(specimen)) continue;
+			if (!level.addFreshEntity(specimen)) break;
+			if (node.assign(specimen, service, version)) return true;
+			break;
+		}
+		specimen.discard();
+		return false;
 	}
 
 	static void drops(LivingDropsEvent event) {

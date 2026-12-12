@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -39,7 +40,16 @@ final class LegacyFacilities extends SavedData {
 		return new LegacyFixtures(link, unit);
 	}
 
-	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown, UUID breached) {}
+	record Recovery(UUID specimen, Identifier species, Optional<UUID> entity, long deadline) {
+		static final Codec<Recovery> CODEC = RecordCodecBuilder.create(fields -> fields.group(
+				UUIDUtil.CODEC.fieldOf("specimen").forGetter(Recovery::specimen),
+				Identifier.CODEC.fieldOf("species").forGetter(Recovery::species),
+				UUIDUtil.CODEC.optionalFieldOf("entity").forGetter(Recovery::entity),
+				Codec.LONG.fieldOf("deadline").forGetter(Recovery::deadline)
+		).apply(fields, Recovery::new));
+	}
+
+	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown, UUID breached, Recovery recovery) {}
 
 	Optional<Core> core(MinecraftServer server, UUID facility, UUID id, GlobalPos position, UUID specimenId) {
 		var unit = units.get(id);
@@ -51,24 +61,32 @@ final class LegacyFacilities extends SavedData {
 		long cooldown = unit.getLongOr("suppressor_cooldown", 0);
 		StationNode.Claim claim = null;
 		UUID breached = null;
+		Recovery recovery = null;
 		long version = 0;
 		int counter = -1;
 		if (specimenId != null) {
 			var subject = account.getCompoundOrEmpty("specimens").getCompoundOrEmpty(specimenId.toString());
 			var state = subject.getStringOr("state", "");
-			if (!("CONTAINED".equals(state) || "BREACHED".equals(state))
-					|| subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
+			if (subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
 					|| !subject.read("unit_id", UUIDUtil.CODEC).orElse(id).equals(id)) return Optional.empty();
 			var entity = subject.read("entity", UUIDUtil.CODEC).orElse(null);
 			var species = subject.read("definition", Identifier.CODEC).orElse(null);
 			version = subject.getLongOr("claim_version", -1);
 			counter = subject.getIntOr("qliphoth", -1);
-			if (entity == null || species == null || version < 0 || version == Long.MAX_VALUE || counter < 0) return Optional.empty();
-			if ("BREACHED".equals(state)) breached = entity;
-			else claim = new StationNode.Claim(entity, species);
+			if (species == null || version < 0 || version == Long.MAX_VALUE || counter < 0) return Optional.empty();
+			if ("REVIVING".equals(state) || "RELOCATING".equals(state)) {
+				boolean relocating = "RELOCATING".equals(state);
+				long deadline = subject.getLongOr(relocating ? "migration_expire_game_time" : "revive_expire_game_time", 0);
+				if (deadline < 0 || relocating && entity == null || version >= Long.MAX_VALUE - 1
+						|| subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
+				recovery = new Recovery(specimenId, species, Optional.ofNullable(entity), deadline);
+			} else if (entity == null) return Optional.empty();
+			else if ("BREACHED".equals(state)) breached = entity;
+			else if ("CONTAINED".equals(state)) claim = new StationNode.Claim(entity, species);
+			else return Optional.empty();
 		}
 		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server))
-				? Optional.of(new Core(owner, claim, version, counter, cooldown, breached)) : Optional.empty();
+				? Optional.of(new Core(owner, claim, version, counter, cooldown, breached, recovery)) : Optional.empty();
 	}
 
 	Optional<StationNode.Link> station(UUID owner, UUID binding, GlobalPos station, boolean terminal) {

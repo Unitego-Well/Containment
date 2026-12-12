@@ -59,6 +59,7 @@
   "station.containment.egg": "Dormant egg • %s",
   "station.containment.history": "Unlocked stages: %s",
   "station.containment.challenge_started": "Challenge %s started for %s seconds.",
+  "station.containment.recovering": "Waiting for the previous specimen. Keep the room sealed and allow linked entities to load.",
   "station.containment.roster": "Squad %s/%s • All",
   "station.containment.camera_help": "WASD pan • Q/E turn • F follow • Scroll zoom • Space reset",
   "station.containment.rejected": "Check squad, distance and visibility",

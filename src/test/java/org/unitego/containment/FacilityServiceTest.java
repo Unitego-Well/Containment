@@ -689,6 +689,25 @@ class FacilityServiceTest {
 			assertFalse(service.settleShift(player, account));
 			assertEquals(original, old);
 			assertFalse(reader.isDirty());
+			var pending = old.copy();
+			var record = pending.getCompoundOrEmpty("facilities").getCompoundOrEmpty(account.toString())
+					.getCompoundOrEmpty("specimens").getCompoundOrEmpty(specimenId.toString());
+			record.putString("state", "RELOCATING");
+			record.putLong("migration_expire_game_time", 2400);
+			var moving = new LegacyFacilities(pending).core(server, account, unit, position, specimenId).orElseThrow();
+			assertEquals(specimen.getUUID(), moving.recovery().entity().orElseThrow());
+			assertEquals(2400, moving.recovery().deadline());
+			assertNull(moving.claim());
+			record.remove("entity");
+			assertTrue(new LegacyFacilities(pending).core(server, account, unit, position, specimenId).isEmpty());
+			record.putString("state", "REVIVING");
+			record.putLong("revive_expire_game_time", 1200);
+			var recovering = new LegacyFacilities(pending).core(server, account, unit, position, specimenId).orElseThrow();
+			assertEquals(1200, recovering.recovery().deadline());
+			assertEquals(17, recovering.revision());
+			assertTrue(recovering.recovery().entity().isEmpty());
+			record.store("unit_id", UUIDUtil.CODEC, UUID.randomUUID());
+			assertTrue(new LegacyFacilities(pending).core(server, account, unit, position, specimenId).isEmpty());
 		}
 
 		@Test

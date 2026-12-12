@@ -152,13 +152,15 @@ final class StationDialogs {
 				var server = actor.level().getServer();
 				long deadline = FacilityLedger.get(server).deadline(core.facility(), core.link().unit());
 				if (deadline > 0) line(text("meltdown", species.toString(), Math.max(0, deadline - server.overworld().getGameTime() + 19) / 20));
-			} else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
+			} else if (core.recovering()) line(text("recovering"));
+			else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
 			switch (kind) {
 				case CORE -> {
 					var room = FacilityRoom.scan(actor.level(), core);
 					int rating = service.program(species).map(rule -> rule.risk().rating()).orElse(1);
 					if (room == null) line(text("unsealed"));
 					else line(text("stability", Math.round(100 * room.stability(actor.level(), rating)), rating));
+					if (core.recovering()) return;
 					if (core.claim() == null) choices.add(new Choice(text("register"), (player, api, node, input) -> {
 						if (!node.register(player.level(), api)) return false;
 						StationDialogs.notify(player, "registered");

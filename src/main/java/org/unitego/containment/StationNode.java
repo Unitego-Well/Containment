@@ -71,6 +71,7 @@ final class StationNode extends BlockEntity {
 	private boolean restoreFixtures;
 	private LegacyFixtures fixtures;
 	private UUID breached;
+	private LegacyFacilities.Recovery recovery;
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -98,6 +99,7 @@ final class StationNode extends BlockEntity {
 			version = previous.revision();
 			suppressionUntil = previous.cooldown();
 			breached = previous.breached();
+			recovery = previous.recovery();
 			alarm = breached != null;
 			restoreFixtures = true;
 			legacyFacility = null;
@@ -118,6 +120,7 @@ final class StationNode extends BlockEntity {
 	UUID facility() { return facility; }
 	UUID owner() { return owner; }
 	Claim claim() { return claim; }
+	boolean recovering() { return recovery != null; }
 	int counter() { return counter; }
 	long version() { return version; }
 
@@ -171,7 +174,7 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean register(ServerLevel level, FacilityService service) {
-		if (claim != null) return false;
+		if (claim != null || recovering()) return false;
 		var room = FacilityRoom.scan(level, this);
 		if (room == null || room.open()) return false;
 		var candidates = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity ->
@@ -182,7 +185,7 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean assign(LivingEntity specimen, FacilityService service, long previous) {
-		if (claim != null || !specimen.isAlive() || !supported(service, specimen) || previous < 0) return false;
+		if (claim != null || recovering() || !specimen.isAlive() || !supported(service, specimen) || previous < 0) return false;
 		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
 		if (last >= Long.MAX_VALUE - 1) return false;
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
@@ -275,6 +278,15 @@ final class StationNode extends BlockEntity {
 				setChanged();
 			}
 		}
+		if (recovery != null && server.overworld().getGameTime() >= recovery.deadline()) {
+			var pending = recovery;
+			recovery = null;
+			try {
+				SpecimenIntake.recover(world, this, pending);
+			} finally {
+				if (claim == null) recovery = pending;
+			}
+		}
 		if (claim == null) return;
 		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:core")) {
 			living.getPersistentData().store("containment:core", Link.CODEC, link());
@@ -328,6 +340,7 @@ final class StationNode extends BlockEntity {
 		output.putBoolean("alarm", alarm);
 		output.putBoolean("restore_fixtures", restoreFixtures);
 		output.storeNullable("breached", UUIDUtil.CODEC, breached);
+		output.storeNullable("recovery", LegacyFacilities.Recovery.CODEC, recovery);
 		output.putLong("revision", version);
 	}
 
@@ -348,6 +361,7 @@ final class StationNode extends BlockEntity {
 		alarm = input.getBooleanOr("alarm", false);
 		restoreFixtures = input.getBooleanOr("restore_fixtures", false);
 		breached = input.read("breached", UUIDUtil.CODEC).orElse(null);
+		recovery = input.read("recovery", LegacyFacilities.Recovery.CODEC).orElse(null);
 		version = input.getLongOr("revision", 0);
 	}
 }
