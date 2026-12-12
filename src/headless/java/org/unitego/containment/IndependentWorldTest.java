@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -35,6 +36,7 @@ import org.unitego.lobecorp.integration.HeadlessTestServer;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
@@ -68,6 +70,7 @@ class IndependentWorldTest {
 			var level = server.overworld();
 			server.loadTickingChunk(CORE);
 			var cow = prepareSubject(level);
+			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
 			subject = cow.getUUID();
 			var snapshot = Remains.capture(level, cow);
 			assertTrue(level.addFreshEntity(snapshot));
@@ -112,6 +115,31 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static void checkQueen(HeadlessTestServer server) {
+		var level = server.overworld();
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse("lobecorp:the_queen_of_hatred")).orElseThrow();
+		var queen = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
+		queen.setPos(Vec3.atBottomCenterOf(CORE.north(3)));
+		queen.setNoGravity(true);
+		assertTrue(level.addFreshEntity(queen));
+		var caster = assertInstanceOf(CommandSkills.class, queen);
+		var guard = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
+		var helix = Identifier.parse("lobecorp:the_queen_of_hatred_helix_beam");
+		assertFalse(caster.commandSkill(helix, queen));
+		assertTrue(caster.commandSkill(guard, queen));
+		server.tick(21);
+		assertTrue(queen.hasEffect(MobEffects.RESISTANCE));
+		assertFalse(caster.commandSkill(guard, queen));
+		assertTrue(queen.hurtServer(level, queen.damageSources().generic(), 10000));
+		assertTrue(queen.isAlive());
+		assertTrue(CommandSkills.available(queen).stream().anyMatch(offer -> offer.id().equals(helix)));
+		server.tick(41);
+		assertTrue(queen.hurtServer(level, queen.damageSources().generic(), 10000));
+		assertEquals(4, CommandSkills.available(queen).size());
+		assertFalse(caster.commandSkill(guard, queen));
+		queen.discard();
 	}
 
 	private static Mob prepareSubject(ServerLevel level) {
