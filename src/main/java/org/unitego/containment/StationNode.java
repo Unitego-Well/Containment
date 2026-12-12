@@ -168,8 +168,13 @@ final class StationNode extends BlockEntity {
 				!(entity instanceof Player || entity instanceof Employee) && entity.isAlive() && room.inside(entity.blockPosition())
 						&& supported(service, entity));
 		if (candidates.size() != 1) return false;
-		var specimen = candidates.getFirst();
+		return assign(candidates.getFirst(), service);
+	}
+
+	boolean assign(LivingEntity specimen, FacilityService service) {
+		if (claim != null || !specimen.isAlive() || !supported(service, specimen)) return false;
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
+		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
@@ -200,6 +205,7 @@ final class StationNode extends BlockEntity {
 			counter = risk.counter();
 			if (risk.escapable()) {
 				alarm = true;
+				specimen.getPersistentData().putBoolean("containment:breached", true);
 				specimen.getPersistentData().remove("containment:core");
 				claim = null;
 				version++;

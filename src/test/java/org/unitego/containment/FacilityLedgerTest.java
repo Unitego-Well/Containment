@@ -39,6 +39,32 @@ class FacilityLedgerTest {
 	}
 
 	@Test
+	void paidSelectionsSurviveReloadAndEggCopiesCannotBeRedeemedTwice() {
+		assertTrue(ledger.begin(owner, facility, 30));
+		assertTrue(ledger.convert(owner, facility, 90));
+		assertTrue(ledger.settle(owner, facility));
+		assertFalse(ledger.extract(owner, facility, List.of(SPECIES, SPECIES), 30));
+		assertTrue(ledger.extract(owner, facility, List.of(SPECIES, TYPE), 30));
+		assertFalse(ledger.extract(owner, facility, List.of(TYPE), 30));
+		assertEquals(60, ledger.progress(owner, facility, SPECIES).orElseThrow().settledEnergy());
+		assertTrue(ledger.refundMissing(owner, facility, List.of(TYPE)));
+		assertFalse(ledger.refundMissing(owner, facility, List.of(TYPE)));
+		assertTrue(ledger.extract(owner, facility, List.of(SPECIES), 30));
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow()).getOrThrow();
+		assertNull(restored.intake(UUID.randomUUID(), facility));
+		var intake = restored.intake(owner, facility);
+		assertNull(intake.issue(SPECIES, intake.revision() - 1));
+		assertNull(intake.issue(TYPE, intake.revision()));
+		var egg = intake.issue(SPECIES, intake.revision());
+		assertNotNull(egg);
+		assertNull(intake.issue(SPECIES, intake.revision()));
+		var copy = Intake.Egg.CODEC.parse(NbtOps.INSTANCE, Intake.Egg.CODEC.encodeStart(NbtOps.INSTANCE, egg).getOrThrow()).getOrThrow();
+		assertTrue(intake.consume(egg));
+		assertFalse(intake.consume(copy));
+		assertEquals(60, restored.progress(owner, facility, SPECIES).orElseThrow().settledEnergy());
+	}
+
+	@Test
 	void spendingResearchNeverResetsObservationLimitAndRewindSkipsExpiredDeadlines() {
 		assertTrue(ledger.begin(owner, facility, 16, 100));
 		assertTrue(ledger.observe(owner, facility, SPECIES));

@@ -11,6 +11,7 @@ import org.unitego.seedoflight.api.containment.WorkProgram;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 final class WorkPrograms extends RuleFiles<WorkProgram> {
 	static final ListenerKey<WorkPrograms> KEY = ListenerKey.create(Identifier.fromNamespaceAndPath(Containment.ID, "work_programs"));
@@ -35,4 +36,5 @@ final class WorkPrograms extends RuleFiles<WorkProgram> {
 	}
 
 	WorkProgram get(Identifier species) { return programs.get(species); }
+	Set<Identifier> species() { return programs.keySet(); }
 }

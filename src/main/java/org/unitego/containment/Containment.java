@@ -25,6 +25,7 @@ public final class Containment {
 			Employees.init(bus);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::teleport);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::travel);
+			NeoForge.EVENT_BUS.addListener(SpecimenIntake::drops);
 			ConductorOrders.init(bus);
 			FacilityBlocks.init(bus);
 			NeoForge.EVENT_BUS.addListener(StationDialogs::click);

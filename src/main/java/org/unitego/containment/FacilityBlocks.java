@@ -30,6 +30,7 @@ final class FacilityBlocks {
 	static final DeferredBlock<StationBlock> TERMINAL = station("work_terminal", StationBlock.Kind.TERMINAL);
 	static final DeferredBlock<StationBlock> CONSOLE = station("facility_console", StationBlock.Kind.CONSOLE);
 	static final DeferredBlock<StationBlock> BENCH = station("ego_research_bench", StationBlock.Kind.BENCH);
+	static final DeferredBlock<StationBlock> ARCHIVE = station("special_archive_terminal", StationBlock.Kind.ARCHIVE);
 	static final DeferredBlock<AirlockBlock> DOOR = BLOCKS.registerBlock("airtight_door", AirlockBlock::new,
 			properties -> properties.strength(4, 12).noOcclusion().pushReaction(PushReaction.BLOCK)
 					.lightLevel(state -> state.getValue(AirlockBlock.HALF) == DoubleBlockHalf.UPPER
@@ -46,6 +47,13 @@ final class FacilityBlocks {
 			properties -> properties.strength(3, 8).pushReaction(PushReaction.BLOCK).lightLevel(state -> state.getValue(AlarmBlock.LIT) ? 15 : 0));
 	static final DeferredItem<BlockItem> ALARM_ITEM = ITEMS.registerSimpleBlockItem(ALARM);
 	static final DeferredItem<Item> LINKER = ITEMS.registerItem("facility_linker", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<Item> EGG = ITEMS.registerItem("dormant_egg", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<Item> TRACE = ITEMS.registerItem("anomaly_trace_carrier", Item::new);
+	static final DeferredItem<Item> ECHO = ITEMS.registerItem("echo_shard", Item::new);
+	static final DeferredItem<Item> REPRESSOR = ITEMS.registerItem("repression_suppressor", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredHolder<DataComponentType<?>, DataComponentType<Intake.Egg>> TOKEN = COMPONENTS.register(
+			"dormant_egg", () -> DataComponentType.<Intake.Egg>builder().persistent(Intake.Egg.CODEC)
+					.networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(Intake.Egg.CODEC)).build());
 	static final DeferredHolder<DataComponentType<?>, DataComponentType<StationNode.Link>> LINK = COMPONENTS.register(
 			"facility_linker", () -> DataComponentType.<StationNode.Link>builder().persistent(StationNode.Link.CODEC)
 					.networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(StationNode.Link.CODEC)).build());
@@ -56,7 +64,7 @@ final class FacilityBlocks {
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DoorAccess>> FRAME_ENTITY = ENTITIES.register(
 			"custom_door_node", () -> new BlockEntityType<>(DoorAccess::new, true, FRAME.get()));
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationNode>> STATION_ENTITY = ENTITIES.register(
-			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get(), ALARM.get()));
+			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get(), ALARM.get(), ARCHIVE.get()));
 
 	private static DeferredBlock<StationBlock> station(String name, StationBlock.Kind kind) {
 		var block = BLOCKS.registerBlock(name, properties -> new StationBlock(properties, kind), properties ->
@@ -89,7 +97,7 @@ final class FacilityBlocks {
 		ITEMS.register(bus);
 		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
 			if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
-				for (var item : ITEMS.getEntries()) event.accept(item.get());
+				for (var item : ITEMS.getEntries()) if (item.get() != EGG.get()) event.accept(item.get());
 			}
 		});
 	}

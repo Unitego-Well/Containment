@@ -88,7 +88,8 @@ final class WorkOpportunity {
 		if (INSTINCT.equals(type) && (distance > 6.25 || !hand.isEmpty() && !hand.is(ItemTags.MEAT))) return false;
 		if (INSIGHT.equals(type) && (distance < 4 || distance > 64)) return false;
 		if (ATTACHMENT.equals(type) && (distance < 4 || distance > 25 || !hand.isEmpty() || !player.getOffhandItem().isEmpty())) return false;
-		if (REPRESSION.equals(type) && (distance > 9 || !player.isShiftKeyDown() || !hand.is(Items.STICK))) return false;
+		if (REPRESSION.equals(type) && (distance > 9 || !player.isShiftKeyDown()
+				|| !hand.is(Items.STICK) && !hand.is(FacilityBlocks.REPRESSOR.get()))) return false;
 		var focus = INSIGHT.equals(type) ? cue.focus().getCenter() : subject.getEyePosition();
 		var eye = player.getEyePosition();
 		if (!ATTACHMENT.equals(type) && player.getViewVector(1).dot(focus.subtract(eye).normalize()) < 0.93) return false;

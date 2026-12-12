@@ -16,6 +16,7 @@ import net.minecraft.server.dialog.action.CustomAll;
 import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.dialog.input.TextInput;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
@@ -170,6 +171,12 @@ final class StationDialogs {
 					var station = position;
 					choices.add(new Choice(Component.translatable("screen.lobecorp.containment.employee_hire"),
 							(player, api, node, input) -> report(player, Employees.hire(player, station, node.facility()))));
+					intake(actor, core);
+				}
+				case ARCHIVE -> {
+					var stages = FacilityLedger.get(actor.level().getServer()).archives(actor.getUUID(), core.facility());
+					line(text("history", stages.size()));
+					for (var stage : stages.stream().sorted().toList()) line(Component.literal(stage.toString()));
 				}
 				case TERMINAL -> {
 					if (core.claim() != null) terminal(actor, core, service, state, species);
@@ -187,6 +194,27 @@ final class StationDialogs {
 					});
 				}
 			}
+		}
+
+		private void intake(ServerPlayer actor, StationNode core) {
+			var server = actor.level().getServer();
+			var ledger = FacilityLedger.get(server);
+			var pool = SpecimenIntake.candidates(server);
+			ledger.refundMissing(actor.getUUID(), core.facility(), pool);
+			if (pool.isEmpty()) return;
+			var intake = ledger.intake(actor.getUUID(), core.facility());
+			long revision = intake.revision();
+			if (intake.options().isEmpty()) {
+				choices.add(new Choice(text("extract"), (player, api, node, input) ->
+						report(player, SpecimenIntake.extract(player, node.facility()))));
+			} else {
+				for (var species : intake.options()) choices.add(new Choice(text("egg", species.toString()),
+						(player, api, node, input) -> report(player, SpecimenIntake.deliver(player, node.facility(), species, revision, Items.AIR, 0))));
+			}
+			choices.add(new Choice(text("exchange"), (player, api, node, input) ->
+					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, Items.EMERALD, 16))));
+			choices.add(new Choice(text("trace"), (player, api, node, input) ->
+					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, FacilityBlocks.TRACE.get(), 1))));
 		}
 
 		private void console(Progress state) {

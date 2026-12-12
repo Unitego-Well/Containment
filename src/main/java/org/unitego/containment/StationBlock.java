@@ -21,7 +21,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 
 class StationBlock extends BaseEntityBlock {
-	enum Kind { CORE, TERMINAL, CONSOLE, BENCH, ALARM }
+	enum Kind { CORE, TERMINAL, CONSOLE, BENCH, ALARM, ARCHIVE }
 
 	final Kind kind;
 	private final MapCodec<StationBlock> codec;
@@ -65,6 +65,12 @@ class StationBlock extends BaseEntityBlock {
 	@Override
 	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
 	                                      InteractionHand hand, BlockHitResult hit) {
+		if (kind == Kind.CORE && stack.is(FacilityBlocks.EGG.get())) {
+			if (player instanceof ServerPlayer actor && level.getBlockEntity(pos) instanceof StationNode node) {
+				StationDialogs.notify(actor, SpecimenIntake.place(actor, node, stack) ? "registered" : "failed");
+			}
+			return InteractionResult.SUCCESS;
+		}
 		if (!stack.is(FacilityBlocks.LINKER.get())) return super.useItemOn(stack, state, level, pos, player, hand, hit);
 		if (player instanceof ServerPlayer actor && level.getBlockEntity(pos) instanceof StationNode node) node.link(actor, stack);
 		return InteractionResult.SUCCESS;

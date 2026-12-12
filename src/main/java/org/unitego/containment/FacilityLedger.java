@@ -46,7 +46,8 @@ final class FacilityLedger extends SavedData {
 				Codec.LONG.fieldOf("settled_energy").forGetter(account -> account.settled),
 				Codec.unboundedMap(Identifier.CODEC, Research.CODEC).fieldOf("research").forGetter(account -> account.research),
 				Codec.LONG.optionalFieldOf("next_meltdown", 0L).forGetter(account -> account.nextMeltdown),
-				Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG).optionalFieldOf("meltdowns", Map.of()).forGetter(account -> account.meltdowns)
+				Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG).optionalFieldOf("meltdowns", Map.of()).forGetter(account -> account.meltdowns),
+				Intake.CODEC.optionalFieldOf("intake").forGetter(account -> Optional.of(account.intake))
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -57,9 +58,10 @@ final class FacilityLedger extends SavedData {
 		long shiftRevision;
 		long nextMeltdown;
 		final Map<UUID, Long> meltdowns;
+		final Intake intake;
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
-		        long nextMeltdown, Map<UUID, Long> meltdowns) {
+		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -70,6 +72,7 @@ final class FacilityLedger extends SavedData {
 			this.research = new HashMap<>(research);
 			this.nextMeltdown = nextMeltdown;
 			this.meltdowns = new HashMap<>(meltdowns);
+			this.intake = intake.orElseGet(Intake::new);
 		}
 
 		Research research(Identifier species) { return research.getOrDefault(species, Research.EMPTY); }
@@ -111,14 +114,15 @@ final class FacilityLedger extends SavedData {
 			long deadline = specimen.getLongOr("meltdown_expire_game_time", 0);
 			if (target > 0 && deadline > 0) specimen.read("unit_id", UUIDUtil.CODEC).ifPresent(unit -> deadlines.put(unit, deadline));
 		}
-		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0), deadlines));
+		var intake = Intake.readLegacy(source);
+		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0), deadlines, Optional.of(intake)));
 		setDirty();
 		return true;
 	}
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of()));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty()));
 		setDirty();
 		return id;
 	}
@@ -126,6 +130,38 @@ final class FacilityLedger extends SavedData {
 	private Account owned(UUID supervisor, UUID id) {
 		var account = accounts.get(id);
 		return account != null && account.supervisor.equals(supervisor) ? account : null;
+	}
+
+	Intake intake(UUID supervisor, UUID id) {
+		var account = owned(supervisor, id);
+		return account == null ? null : account.intake;
+	}
+
+	boolean extract(UUID owner, UUID id, List<Identifier> options, long cost) {
+		var account = owned(owner, id);
+		if (account == null || cost < 0 || account.settled < cost || !account.intake.offer(options, cost)) return false;
+		account.settled -= cost;
+		setDirty();
+		return true;
+	}
+
+	boolean refundMissing(UUID owner, UUID id, List<Identifier> available) {
+		var account = owned(owner, id);
+		if (account == null || available.containsAll(account.intake.options())) return false;
+		long refund = account.intake.paid();
+		if (refund > Long.MAX_VALUE - account.pending - account.settled) return false;
+		account.settled += refund;
+		account.intake.clear();
+		setDirty();
+		return true;
+	}
+
+	Set<Identifier> archives(UUID owner, UUID id) {
+		var account = owned(owner, id);
+		if (account == null) return Set.of();
+		var stages = new HashSet<Identifier>();
+		account.research.values().forEach(research -> stages.addAll(research.stages));
+		return Set.copyOf(stages);
 	}
 
 	Optional<Progress> progress(UUID supervisor, UUID id, Identifier species) {

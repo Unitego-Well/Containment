@@ -18,6 +18,7 @@ import org.unitego.seedoflight.api.containment.ToolProgram.Mode;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class ToolPrograms extends RuleFiles<ToolProgram> {
@@ -31,6 +32,7 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 
 	static ToolPrograms current(MinecraftServer server) { return server.getServerResources().managers().getListener(KEY); }
 	ToolProgram get(Identifier species) { return programs.get(species); }
+	Set<Identifier> species() { return programs.keySet(); }
 
 	@Override
 	protected void apply(Map<Identifier, ToolProgram> data, ResourceManager manager, ProfilerFiller profiler) {

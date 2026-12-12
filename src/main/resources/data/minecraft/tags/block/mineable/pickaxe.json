@@ -8,6 +8,7 @@
     "lobecorp:containment_gate_part",
     "lobecorp:qliphoth_suppressor",
     "lobecorp:blast_observation_window",
-    "lobecorp:containment_alarm_lamp"
+    "lobecorp:containment_alarm_lamp",
+    "lobecorp:special_archive_terminal"
   ]
 }

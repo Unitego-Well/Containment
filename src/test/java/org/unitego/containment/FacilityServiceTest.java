@@ -869,6 +869,18 @@ class FacilityServiceTest {
 	}
 
 	@Test
+	void noRoomForAnEggNeverConsumesCurrencyAndAnEmptiedSlotIsUsable() {
+		Arrays.setAll(slots, slot -> stack(Items.DIRT, 64));
+		slots[3] = stack(Items.EMERALD, 17);
+		assertNull(SpecimenIntake.payment(inventory, Items.EMERALD, 16));
+		slots[3] = stack(Items.EMERALD, 16);
+		var payment = SpecimenIntake.payment(inventory, Items.EMERALD, 16);
+		assertEquals(3, payment.slot());
+		assertEquals(Map.of(3, 16), payment.materials());
+		verify(inventory, never()).removeItem(anyInt(), anyInt());
+	}
+
+	@Test
 	void cameraSelectionIsLimitedToUniqueCurrentSquadMembers() {
 		var staff = UUID.randomUUID();
 		var other = UUID.randomUUID();
