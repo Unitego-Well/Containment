@@ -4,14 +4,19 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.containment.conductor.ConductorOrders;
+import org.unitego.seedoflight.api.containment.EmployeeEquipmentEvent;
 
 import java.util.UUID;
 
@@ -37,6 +42,14 @@ public final class Employee extends PathfinderMob {
 
 	public boolean onDuty() { return gate != null; }
 	boolean supervisedBy(UUID owner) { return owner.equals(supervisor); }
+
+	@Override protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+		if (!player.isShiftKeyDown() || player.isSpectator() || !isAlive()) return super.mobInteract(player, hand);
+		if (player instanceof ServerPlayer actor && supervisedBy(actor.getUUID())) {
+			if (NeoForge.EVENT_BUS.post(new EmployeeEquipmentEvent(actor, this, hand)).handled()) return InteractionResult.SUCCESS;
+		}
+		return super.mobInteract(player, hand);
+	}
 
 	@Override
 	protected void registerGoals() {
