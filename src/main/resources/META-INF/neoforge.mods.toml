@@ -1,0 +1,26 @@
+license="All Rights Reserved"
+
+[[mods]]
+modId="${modId}"
+version="${version}"
+displayName="${displayName}"
+authors="Unitego"
+
+[[dependencies.${modId}]]
+modId="minecraft"
+type="required"
+versionRange="[26.1.2]"
+side="BOTH"
+
+[[dependencies.${modId}]]
+modId="neoforge"
+type="required"
+versionRange="[26.1.2.130,)"
+side="BOTH"
+
+[[dependencies.${modId}]]
+modId="seed_of_light"
+type="required"
+versionRange="[${seedVersion},0.2.0)"
+ordering="AFTER"
+side="BOTH"
