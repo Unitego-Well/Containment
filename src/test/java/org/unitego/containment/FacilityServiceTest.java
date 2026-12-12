@@ -101,6 +101,7 @@ class FacilityServiceTest {
 		var ledger = new FacilityLedger();
 		doReturn(new FacilitySettings()).when(managers).getListener(FacilitySettings.KEY);
 		doReturn(ledger).when(storage).computeIfAbsent(any());
+		doReturn(new WildClaims(Map.of())).when(storage).get(WildClaims.TYPE);
 		doReturn(true).when(server).isSameThread();
 		doReturn(new MinecraftServer.ReloadableResources(null, managers)).when(server).getServerResources();
 		doReturn(players).when(server).getPlayerList();

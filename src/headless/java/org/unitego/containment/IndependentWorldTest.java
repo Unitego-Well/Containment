@@ -15,6 +15,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -85,6 +87,7 @@ class IndependentWorldTest {
 			assertTrue(core.accessible(player));
 			core.ensureFacility(player, service);
 			facility = core.facility();
+			if (ModList.get().isLoaded("ego_abnormalities")) checkWild(server, player, facility);
 			assertFalse(service.beginShift(server.createPlayer("Visitor"), facility, 30));
 			assertTrue(service.beginShift(player, facility, 30));
 			var programs = WorkPrograms.current(server);
@@ -123,6 +126,31 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static void checkWild(HeadlessTestServer server, ServerPlayer player, UUID facility) {
+		var level = server.overworld();
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(SPECIES).orElseThrow();
+		var mob = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
+		mob.setPos(player.position().add(1, 0, 0));
+		assertTrue(level.addFreshEntity(mob));
+		assertTrue(WildClaims.reserve(player, facility, mob));
+		assertFalse(WildClaims.reserve(player, facility, mob));
+		mob.remove(Entity.RemovalReason.KILLED);
+		server.tick(2);
+		var shells = level.getEntitiesOfClass(EggShell.class, player.getBoundingBox().inflate(6));
+		assertEquals(1, shells.size());
+		var shell = shells.getFirst();
+		player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(FacilityBlocks.ENCAPSULATOR.get()));
+		assertEquals(InteractionResult.SUCCESS, shell.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO));
+		assertEquals(InteractionResult.FAIL, shell.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO));
+		var tokens = new ArrayList<Intake.Egg>();
+		for (var stack : player.getInventory()) if (stack.has(FacilityBlocks.TOKEN.get())) tokens.add(stack.get(FacilityBlocks.TOKEN.get()));
+		assertEquals(1, tokens.size());
+		assertEquals(SPECIES, tokens.getFirst().species());
+		var intake = FacilityLedger.get(server).intake(player.getUUID(), facility);
+		assertTrue(intake.consume(tokens.getFirst()));
+		assertFalse(intake.consume(tokens.getFirst()));
 	}
 
 	private static UUID startArchive(HeadlessTestServer server, ServerPlayer player, UUID facility) {

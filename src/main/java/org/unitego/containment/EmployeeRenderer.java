@@ -4,6 +4,7 @@ import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.npc.VillagerModel;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
+import net.minecraft.client.renderer.entity.ThrownItemRenderer;
 import net.minecraft.client.renderer.entity.state.VillagerRenderState;
 import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
@@ -20,6 +21,7 @@ public final class EmployeeRenderer extends MobRenderer<Employee, VillagerRender
 		if (!Containment.STANDALONE) return;
 		event.registerEntityRenderer(Employees.TYPE.get(), EmployeeRenderer::new);
 		event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
+		event.registerEntityRenderer(EggShell.TYPE.get(), context -> new ThrownItemRenderer<>(context, 1.2F, false));
 	}
 
 	private EmployeeRenderer(EntityRendererProvider.Context context) {

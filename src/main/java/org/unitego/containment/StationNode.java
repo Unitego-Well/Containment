@@ -188,9 +188,12 @@ final class StationNode extends BlockEntity {
 		if (claim != null || recovering() || !specimen.isAlive() || !supported(service, specimen) || previous < 0) return false;
 		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
 		if (last >= Long.MAX_VALUE - 1) return false;
+		if (level instanceof ServerLevel world && !WildClaims.releaseForCapture(world, specimen, facility)) return false;
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
+		if (facility != null) specimen.getPersistentData().store("containment:issuer", UUIDUtil.CODEC, facility);
+		else specimen.getPersistentData().remove("containment:issuer");
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
 		alarm = false;
@@ -233,11 +236,22 @@ final class StationNode extends BlockEntity {
 		return claim == null;
 	}
 
+	void retire(LivingEntity subject) {
+		if (claim == null || !claim.entity().equals(subject.getUUID()) || !(level instanceof ServerLevel world)) return;
+		var server = world.getServer();
+		WorkPrograms.current(server).queue.cancel(owner, facility, unit);
+		FacilityLedger.get(server).clearDeadline(facility, unit);
+		claim = null;
+		version++;
+		setChanged();
+	}
+
 	boolean release(ServerPlayer player, FacilityService service) {
 		if (claim == null) return false;
 		var specimen = player.level().getEntity(claim.entity());
 		if (specimen != null && specimen.getPersistentData().read("containment:core", Link.CODEC).filter(link()::equals).isPresent()) {
 			specimen.getPersistentData().remove("containment:core");
+			specimen.getPersistentData().remove("containment:issuer");
 		}
 		FacilityLedger.get(player.level().getServer()).clearDeadline(facility, unit);
 		service.cancel(player, facility, unit);
@@ -288,8 +302,11 @@ final class StationNode extends BlockEntity {
 			}
 		}
 		if (claim == null) return;
-		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:core")) {
-			living.getPersistentData().store("containment:core", Link.CODEC, link());
+		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:issuer")) {
+			var tag = living.getPersistentData();
+			if (tag.read("containment:core", Link.CODEC).filter(existing -> !existing.equals(link())).isPresent()) return;
+			tag.store("containment:core", Link.CODEC, link());
+			tag.store("containment:issuer", UUIDUtil.CODEC, facility);
 		}
 		var ledger = FacilityLedger.get(server);
 		if (!ledger.active(owner, facility)) return;

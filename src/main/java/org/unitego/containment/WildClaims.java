@@ -1,0 +1,156 @@
+package org.unitego.containment;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import org.unitego.seedoflight.api.containment.FacilityService;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+public final class WildClaims extends SavedData {
+	record Region(ResourceKey<Level> dimension, int gridX, int gridZ, Identifier species) {
+		static final Codec<Region> CODEC = RecordCodecBuilder.create(fields -> fields.group(
+				ResourceKey.codec(Registries.DIMENSION).fieldOf("dimension").forGetter(Region::dimension),
+				Codec.INT.fieldOf("region_x").forGetter(Region::gridX), Codec.INT.fieldOf("region_z").forGetter(Region::gridZ),
+				Identifier.CODEC.fieldOf("definition").forGetter(Region::species)
+		).apply(fields, Region::new));
+
+		static Region at(GlobalPos pos, Identifier species) {
+			return new Region(pos.dimension(), Math.floorDiv(pos.pos().getX(), 256), Math.floorDiv(pos.pos().getZ(), 256), species);
+		}
+	}
+
+	record Claim(UUID facility, Identifier species, UUID entity, long version, boolean shell, long expires,
+	             Optional<Region> region, Optional<StationNode.Link> origin) {
+		static final Codec<Claim> CODEC = RecordCodecBuilder.create(fields -> fields.group(
+				UUIDUtil.CODEC.fieldOf("facility").forGetter(Claim::facility), Identifier.CODEC.fieldOf("definition").forGetter(Claim::species),
+				UUIDUtil.CODEC.fieldOf("entity").forGetter(Claim::entity), Codec.LONG.fieldOf("claim_version").forGetter(Claim::version),
+				Codec.BOOL.fieldOf("shell").forGetter(Claim::shell), Codec.LONG.fieldOf("expiry").forGetter(Claim::expires),
+				Region.CODEC.optionalFieldOf("region").forGetter(Claim::region), StationNode.Link.CODEC.optionalFieldOf("origin").forGetter(Claim::origin)
+		).apply(fields, Claim::new));
+
+		boolean expired(long now) { return expires > 0 && now >= expires; }
+	}
+
+	static final SavedDataType<WildClaims> TYPE = new SavedDataType<>(Identifier.parse("containment:specimen_claims"),
+			() -> new WildClaims(Map.of()), Codec.unboundedMap(UUIDUtil.STRING_CODEC, Claim.CODEC).xmap(WildClaims::new, ledger -> ledger.claims));
+	private final Map<UUID, Claim> claims = new HashMap<>();
+	private final Map<Region, UUID> regions = new HashMap<>();
+	private final Map<UUID, UUID> entities = new HashMap<>();
+
+	WildClaims(Map<UUID, Claim> saved) { saved.forEach(this::insert); }
+
+	static WildClaims get(MinecraftServer server) {
+		var storage = server.overworld().getDataStorage();
+		var saved = storage.get(TYPE);
+		if (saved != null) return saved;
+		var created = storage.computeIfAbsent(TYPE);
+		var legacy = LegacyFacilities.read(server);
+		if (legacy != null) legacy.importWild(created);
+		created.setDirty();
+		return created;
+	}
+
+	boolean insert(UUID specimen, Claim claim) {
+		if (claims.containsKey(specimen) || entities.containsKey(claim.entity) || claim.version < 0 || claim.version >= Long.MAX_VALUE - 1
+				|| claim.expires < 0 || claim.region.filter(region -> !region.species.equals(claim.species) || regions.containsKey(region)).isPresent()) return false;
+		claims.put(specimen, claim);
+		entities.put(claim.entity, specimen);
+		claim.region.ifPresent(region -> regions.put(region, specimen));
+		return true;
+	}
+
+	Claim find(UUID id, long now) {
+		var claim = claims.get(id);
+		if (claim == null || !claim.expired(now)) return claim;
+		remove(id, claim);
+		return null;
+	}
+
+	boolean remove(UUID id, Claim expected) {
+		if (!claims.remove(id, expected)) return false;
+		entities.remove(expected.entity, id);
+		expected.region.ifPresent(region -> regions.remove(region, id));
+		setDirty();
+		return true;
+	}
+
+	public static boolean reserve(ServerPlayer owner, UUID facility, LivingEntity subject) {
+		var level = owner.level();
+		var server = level.getServer();
+		if (!Containment.STANDALONE || !server.isSameThread() || !owner.isAlive() || owner.isSpectator()
+				|| server.getPlayerList().getPlayer(owner.getUUID()) != owner || !subject.isAlive() || subject.level() != level
+				|| level.getEntity(subject.getUUID()) != subject || subject.getPersistentData().contains("containment:core")
+				|| FacilityLedger.get(server).intake(owner.getUUID(), facility) == null) return false;
+		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
+		var service = FacilityService.find(server).orElseThrow();
+		if (service.program(type).isEmpty() && service.tool(type).isEmpty()) return false;
+		var region = Region.at(GlobalPos.of(level.dimension(), subject.blockPosition()), type);
+		var state = get(server);
+		var previous = state.regions.get(region);
+		if (previous != null && state.find(previous, server.overworld().getGameTime()) != null) return false;
+		if (!state.insert(UUID.randomUUID(), new Claim(facility, type, subject.getUUID(), 1, false, 0, Optional.of(region), Optional.empty()))) return false;
+		state.setDirty();
+		return true;
+	}
+
+	static boolean releaseForCapture(ServerLevel level, LivingEntity subject, UUID facility) {
+		var state = get(level.getServer());
+		var id = state.entities.get(subject.getUUID());
+		if (id == null) return true;
+		var claim = state.claims.get(id);
+		return !claim.shell && claim.facility.equals(facility) && state.remove(id, claim);
+	}
+
+	static void removed(EntityLeaveLevelEvent event) {
+		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
+				|| subject.getRemovalReason() != Entity.RemovalReason.KILLED) return;
+		var server = level.getServer();
+		var state = get(server);
+		var entity = subject.getUUID();
+		var specimen = state.entities.get(entity);
+		var claim = state.claims.get(specimen);
+		var tag = subject.getPersistentData();
+		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
+		if (claim == null) {
+			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+			if (account == null) return;
+			var origin = tag.read("containment:core", StationNode.Link.CODEC);
+			specimen = entity;
+			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", 0), false, 0, Optional.empty(), origin);
+			if (!state.insert(specimen, claim)) return;
+		}
+		if (claim.shell || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2) return;
+		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
+		if (shell == null) return;
+		long expiry = claim.region.isPresent() ? server.overworld().getGameTime() + 12000 : 0;
+		var next = new Claim(claim.facility, type, shell.getUUID(), claim.version + 1, true, expiry, claim.region, claim.origin);
+		shell.bind(specimen, next);
+		shell.setPos(subject.position());
+		if (!level.addFreshEntity(shell)) return;
+		state.remove(specimen, claim);
+		if (!state.insert(specimen, next)) { shell.discard(); state.insert(specimen, claim); return; }
+		claim.origin.ifPresent(link -> {
+			if (link.position().dimension() == level.dimension() && level.isLoaded(link.position().pos())
+					&& level.getBlockEntity(link.position().pos()) instanceof StationNode node && node.link().equals(link)) node.retire(subject);
+		});
+	}
+}

@@ -3,6 +3,7 @@ package org.unitego.containment;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -36,6 +37,23 @@ class FacilityLedgerTest {
 	private final UUID unit = UUID.randomUUID();
 	private final WorkQueue queue = new WorkQueue();
 	private final RandomSource random = RandomSource.create(7);
+
+	@Test void wildSlotsUseFloorDivisionAndRejectStaleReleases() {
+		var state = new WildClaims(Map.of());
+		var region = WildClaims.Region.at(GlobalPos.of(Level.OVERWORLD, new BlockPos(-1, 64, -257)), SPECIES);
+		assertEquals(-1, region.gridX());
+		assertEquals(-2, region.gridZ());
+		var claim = new WildClaims.Claim(facility, SPECIES, UUID.randomUUID(), 7, true, 200, Optional.of(region), Optional.empty());
+		assertTrue(state.insert(unit, claim));
+		var newer = new WildClaims.Claim(facility, SPECIES, UUID.randomUUID(), 8, false, 0, Optional.of(region), Optional.empty());
+		assertFalse(state.insert(UUID.randomUUID(), newer));
+		assertFalse(state.remove(unit, newer));
+		assertEquals(claim, state.find(unit, 199));
+		assertNull(state.find(unit, 200));
+		assertTrue(state.insert(unit, newer));
+		assertFalse(state.remove(unit, claim));
+		assertEquals(newer, state.find(unit, 201));
+	}
 
 	@Test void ordealIsBoundToOneShiftAndRemainsConsumedAcrossRestart() {
 		assertTrue(ledger.begin(owner, facility, 100));

@@ -65,6 +65,7 @@ class StationBlock extends BaseEntityBlock {
 	@Override
 	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
 	                                      InteractionHand hand, BlockHitResult hit) {
+		if (kind == Kind.CORE && stack.getItem() instanceof AwakeningCatalyst) return InteractionResult.PASS;
 		if (kind == Kind.CORE && stack.is(FacilityBlocks.SEALER.get())) {
 			if (player instanceof ServerPlayer actor && level.getBlockEntity(pos) instanceof StationNode node) {
 				StationDialogs.notify(actor, SpecimenIntake.seal(actor, node) ? "success" : "failed");

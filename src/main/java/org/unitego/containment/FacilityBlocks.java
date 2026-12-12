@@ -52,6 +52,12 @@ final class FacilityBlocks {
 	static final DeferredItem<Item> ECHO = ITEMS.registerItem("echo_shard", Item::new);
 	static final DeferredItem<Item> REPRESSOR = ITEMS.registerItem("repression_suppressor", Item::new, properties -> properties.stacksTo(1));
 	static final DeferredItem<Item> SEALER = ITEMS.registerItem("relocation_sealer", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<Item> ENCAPSULATOR = ITEMS.registerItem("containment_encapsulator", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<AwakeningCatalyst> ZAYIN = catalyst("zayin", 1);
+	static final DeferredItem<AwakeningCatalyst> TETH = catalyst("teth", 2);
+	static final DeferredItem<AwakeningCatalyst> HE = catalyst("he", 3);
+	static final DeferredItem<AwakeningCatalyst> WAW = catalyst("waw", 4);
+	static final DeferredItem<AwakeningCatalyst> ALEPH = catalyst("aleph", 5);
 	static final DeferredItem<BorrowedTool> LOAN = ITEMS.registerItem("borrowed_abnormality_tool", BorrowedTool::new);
 	static final DeferredHolder<DataComponentType<?>, DataComponentType<BorrowedTool.Receipt>> RECEIPT = COMPONENTS.register(
 			"borrowed_abnormality_tool", () -> DataComponentType.<BorrowedTool.Receipt>builder().persistent(BorrowedTool.Receipt.CODEC)
@@ -70,6 +76,10 @@ final class FacilityBlocks {
 			"custom_door_node", () -> new BlockEntityType<>(DoorAccess::new, true, FRAME.get()));
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationNode>> STATION_ENTITY = ENTITIES.register(
 			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get(), ALARM.get(), ARCHIVE.get()));
+
+	private static DeferredItem<AwakeningCatalyst> catalyst(String name, int rating) {
+		return ITEMS.registerItem("awakening_catalyst_" + name, properties -> new AwakeningCatalyst(properties, rating));
+	}
 
 	private static DeferredBlock<StationBlock> station(String name, StationBlock.Kind kind) {
 		var block = BLOCKS.registerBlock(name, properties -> new StationBlock(properties, kind), properties ->

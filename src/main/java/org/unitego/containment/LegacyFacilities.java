@@ -11,6 +11,8 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
 import java.util.Map;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,6 +33,32 @@ final class LegacyFacilities extends SavedData {
 
 	static LegacyFacilities read(MinecraftServer server) {
 		return server.overworld().getDataStorage().get(TYPE);
+	}
+
+	boolean importAccount(MinecraftServer server, UUID facility, UUID owner) {
+		var account = facilities.get(facility);
+		return account != null && FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server));
+	}
+
+	void importWild(WildClaims ledger) {
+		var slots = new HashMap<UUID, CompoundTag>();
+		for (var slot : source.read("wild_slots", CompoundTag.CODEC.listOf()).orElse(List.of())) {
+			slot.read("specimen_id", UUIDUtil.CODEC).ifPresent(id -> slots.put(id, slot));
+		}
+		facilities.forEach((facility, account) -> account.read("specimens", ENTRIES).orElse(Map.of()).forEach((id, data) -> {
+			var state = data.getStringOr("state", "");
+			boolean shell = "WILD_EGG_SHELL".equals(state);
+			if (!shell && !"WILD_ACTIVE".equals(state)) return;
+			var entity = data.read("entity", UUIDUtil.CODEC).orElse(null);
+			var type = data.read("definition", Identifier.CODEC).orElse(null);
+			var slot = slots.get(id);
+			long expires = data.getLongOr("wild_shell_expire_game_time", 0);
+			var region = slot == null ? Optional.<WildClaims.Region>empty() : slot.read("region", WildClaims.Region.CODEC);
+			if (type == null || entity == null || (!shell || expires > 0) && region.isEmpty()) return;
+			if (slot != null && (slot.getLongOr("claim_version", -1) < 0 || slot.getLongOr("shell_expire_game_time", 0) != expires)) return;
+			var origin = data.read("unit", GlobalPos.CODEC).flatMap(pos -> data.read("unit_id", UUIDUtil.CODEC).map(unit -> new StationNode.Link(pos, unit)));
+			ledger.insert(id, new WildClaims.Claim(facility, type, entity, data.getLongOr("claim_version", -1), shell, expires, region, origin));
+		}));
 	}
 
 	LegacyFixtures fixtures(StationNode.Link link, UUID facility) {
@@ -80,6 +108,8 @@ final class LegacyFacilities extends SavedData {
 				if (deadline < 0 || relocating && entity == null || version >= Long.MAX_VALUE - 1
 						|| subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
 				recovery = new Recovery(specimenId, species, Optional.ofNullable(entity), deadline);
+			} else if ("DORMANT_EGG".equals(state) || "WILD_EGG_SHELL".equals(state)) {
+				if (subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
 			} else if (entity == null) return Optional.empty();
 			else if ("BREACHED".equals(state)) breached = entity;
 			else if ("CONTAINED".equals(state)) claim = new StationNode.Claim(entity, species);
