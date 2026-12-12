@@ -17,6 +17,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
@@ -26,6 +27,8 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
+import org.unitego.seedoflight.api.volume.CutEvent;
+import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 import org.unitego.smoke.mixin.ConductorAccess;
 
 import java.nio.file.Path;
@@ -36,18 +39,23 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, SKILL, EFFECT, RETURN, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
 	private static final Identifier GUARD = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
+	private static final Identifier MIMICRY = Identifier.parse("lobecorp:mimicry_weapon");
 	private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
 	private CompletableFuture<Boolean> applied;
 	private int frames;
+	private int cuts;
 
 	public ClientSmoke() {
 		NeoForge.EVENT_BUS.addListener(this::tick);
+		NeoForge.EVENT_BUS.addListener((CutEvent event) -> {
+			if (phase == Phase.CUT && SdfQueryUtil.contains(event.program(), new Vec3(0, 0, 0.96), 0)) cuts++;
+		});
 	}
 
 	private static int specimen(ServerPlayer player, String name, int side) {
@@ -164,6 +172,31 @@ public final class ClientSmoke {
 			}
 			case RETURN -> {
 				if (game.screen != null || game.gameRenderer.getMainCamera().isDetached()) return;
+				if (entities != null) {
+					var server = Objects.requireNonNull(game.getSingleplayerServer());
+					var id = Objects.requireNonNull(game.player).getUUID();
+					server.execute(() -> Objects.requireNonNull(server.getPlayerList().getPlayer(id)).setItemInHand(InteractionHand.MAIN_HAND,
+							new ItemStack(BuiltInRegistries.ITEM.getOptional(MIMICRY).orElseThrow())));
+					frames = 0;
+					phase = Phase.EQUIP;
+					return;
+				}
+				phase = Phase.SAVE;
+				game.disconnectFromWorld(Component.literal("Smoke test complete"));
+			}
+			case EQUIP -> {
+				if (++frames > 100) throw new IllegalStateException("Test equipment did not synchronize");
+				if (game.player == null || !MIMICRY.equals(BuiltInRegistries.ITEM.getKey(game.player.getMainHandItem().getItem()))) return;
+				game.player.setXRot(-30);
+				if (frames < 8) return;
+				KeyMapping.click(game.options.keyAttack.getDefaultKey());
+				frames = 0;
+				phase = Phase.CUT;
+			}
+			case CUT -> {
+				if (++frames < 40) return;
+				if (cuts != 1) throw new IllegalStateException("Expected one cut event but received " + cuts);
+				LOGGER.info("SMOKE received one signed distance cut from the server action");
 				phase = Phase.SAVE;
 				game.disconnectFromWorld(Component.literal("Smoke test complete"));
 			}
