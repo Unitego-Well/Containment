@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
 	private static final Identifier GUARD = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
@@ -49,6 +49,7 @@ public final class ClientSmoke {
 	private CompletableFuture<int[]> entities;
 	private CompletableFuture<Integer> sweeper;
 	private CompletableFuture<Boolean> applied;
+	private CompletableFuture<Boolean> backHit;
 	private int frames;
 	private int cuts;
 
@@ -64,7 +65,7 @@ public final class ClientSmoke {
 		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.fromNamespaceAndPath("lobecorp", name)).orElseThrow();
 		if (!(type.create(level, EntitySpawnReason.COMMAND) instanceof Mob mob)) throw new IllegalStateException(name);
 		var forward = player.getLookAngle();
-		mob.setPos(player.position().add(forward.scale(5)).add(forward.z * side, 0, -forward.x * side));
+		mob.setPos(player.position().add(forward.scale(side == 0 ? 2 : 5)).add(forward.z * side, 0, -forward.x * side));
 		boolean commandable = name.equals("the_queen_of_hatred");
 		mob.setNoAi(!commandable);
 		mob.setNoGravity(true);
@@ -114,6 +115,7 @@ public final class ClientSmoke {
 					entities = server.submit(() -> {
 						var player = Objects.requireNonNull(server.getPlayerList().getPlayer(id));
 						player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getOptional(EQUIPMENT).orElseThrow()));
+						if (ModList.get().isLoaded("ego_curios")) CurioProbe.equip(player);
 						return new int[]{specimen(player, "training_rabbits", -1), specimen(player, "the_queen_of_hatred", 1)};
 					});
 				}
@@ -132,9 +134,25 @@ public final class ClientSmoke {
 					frames = 0;
 				}
 				LOGGER.info("SMOKE sweeper renderer={}", renderer);
-				var mapping = Objects.requireNonNull(KeyMapping.get("key.lobecorp.conductor.toggle"));
-				KeyMapping.click(mapping.getDefaultKey());
-				phase = Phase.CAMERA;
+				if (entities != null && ModList.get().isLoaded("ego_curios")) {
+					if (!CurioProbe.equipped(game.player)) return;
+					game.player.setXRot(-60);
+					phase = Phase.BACK;
+				} else openCamera();
+			}
+			case BACK -> {
+				if (++frames == 5) KeyMapping.click(game.options.keyAttack.getDefaultKey());
+				if (frames < 35) return;
+				if (backHit == null) {
+					var server = Objects.requireNonNull(game.getSingleplayerServer());
+					int target = sweeper.join();
+					backHit = server.submit(() -> server.overworld().getEntity(target) instanceof Mob mob
+							&& mob.getPersistentData().contains("containment:rationality"));
+				}
+				if (!backHit.isDone()) return;
+				if (!backHit.join()) throw new IllegalStateException("Back companion did not resolve contact");
+				LOGGER.info("SMOKE charm 21/24/21 and back contact verified");
+				openCamera();
 			}
 			case CAMERA -> {
 				if (!(game.screen instanceof ConductorScreen screen) || !screen.active() || ++frames < 30) return;
@@ -216,5 +234,12 @@ public final class ClientSmoke {
 			}
 			case DONE -> {}
 		}
+	}
+
+	private void openCamera() {
+		frames = 0;
+		var mapping = Objects.requireNonNull(KeyMapping.get("key.lobecorp.conductor.toggle"));
+		KeyMapping.click(mapping.getDefaultKey());
+		phase = Phase.CAMERA;
 	}
 }

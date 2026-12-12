@@ -47,7 +47,7 @@ repositories {
         forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
         filter { includeGroup("com.geckolib") }
     }
-    if (testMods.isNotEmpty()) {
+    if (testMods.isNotEmpty() || smokeSources != null) {
         exclusiveContent {
             forRepository { maven("https://maven.theillusivec4.top/") }
             filter { includeGroup("top.theillusivec4.curios") }
@@ -62,7 +62,10 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.mockito:mockito-core:5.25.0")
     testMods.forEach { coordinate -> testRuntimeOnly(coordinate) }
-    if (smokeSources != null) testMods.forEach { add(smokeSources.runtimeOnlyConfigurationName, it) }
+    if (smokeSources != null) {
+        add(smokeSources.compileOnlyConfigurationName, "top.theillusivec4.curios:curios-neoforge:15.0.0+26.1.2")
+        testMods.forEach { add(smokeSources.runtimeOnlyConfigurationName, it) }
+    }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
