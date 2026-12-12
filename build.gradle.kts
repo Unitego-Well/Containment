@@ -18,6 +18,10 @@ repositories {
     mavenCentral()
     if (testMods.isNotEmpty()) {
         exclusiveContent {
+            forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
+            filter { includeGroup("com.geckolib") }
+        }
+        exclusiveContent {
             forRepository { maven("https://maven.theillusivec4.top/") }
             filter { includeGroup("top.theillusivec4.curios") }
         }
