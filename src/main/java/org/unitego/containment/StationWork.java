@@ -48,7 +48,8 @@ final class StationWork implements FacilityService.Site {
 
 	static void breach(ServerLevel level, BlockPos door, LivingEntity subject, UUID supervisor) {
 		var state = level.getBlockState(door);
-		if (state.getBlock() instanceof AirlockBlock airlock) airlock.openFor(level, door, state, 100);
+		if (state.getBlock() instanceof AirlockBlock airlock && (!(level.getBlockEntity(door) instanceof DoorAccess access)
+				|| !access.breach(subject.getUUID()))) airlock.openFor(level, door, state, 100);
 		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(subject, true));
 		var owner = level.getServer().getPlayerList().getPlayer(supervisor);
 		if (owner != null) StationDialogs.notify(owner, "breach");

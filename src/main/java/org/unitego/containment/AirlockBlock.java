@@ -98,6 +98,7 @@ class AirlockBlock extends DoorBlock implements EntityBlock {
 
 	@Override
 	protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+		if (level.getBlockEntity(pos) instanceof DoorAccess access && access.underAttack(level, this, state)) return;
 		if (isOpen(state)) closeWhenClear(level, pos, state);
 	}
 

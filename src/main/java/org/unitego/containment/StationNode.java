@@ -68,6 +68,9 @@ final class StationNode extends BlockEntity {
 	private UUID legacySpecimen;
 	private UUID legacyBinding;
 	private List<BlockPos> legacyDoors = List.of();
+	private boolean restoreFixtures;
+	private LegacyFixtures fixtures;
+	private UUID breached;
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -94,6 +97,9 @@ final class StationNode extends BlockEntity {
 			counter = previous.counter();
 			version = previous.revision();
 			suppressionUntil = previous.cooldown();
+			breached = previous.breached();
+			alarm = breached != null;
+			restoreFixtures = true;
 			legacyFacility = null;
 			legacySpecimen = null;
 			legacyDoors = List.of();
@@ -185,6 +191,7 @@ final class StationNode extends BlockEntity {
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
 		alarm = false;
+		breached = null;
 		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
 		version = last + 1;
 		specimen.getPersistentData().putLong("containment:version", version);
@@ -212,6 +219,7 @@ final class StationNode extends BlockEntity {
 			counter = risk.counter();
 			if (risk.escapable()) {
 				alarm = true;
+				breached = specimen.getUUID();
 				specimen.getPersistentData().putBoolean("containment:breached", true);
 				specimen.getPersistentData().remove("containment:core");
 				claim = null;
@@ -236,6 +244,14 @@ final class StationNode extends BlockEntity {
 		return true;
 	}
 
+	void restoreAlarm(StationNode node) {
+		if (kind() != StationBlock.Kind.ALARM || destination != null || owner != null && !owner.equals(node.owner)) return;
+		owner = node.owner;
+		destination = node.link();
+		legacyBinding = null;
+		setChanged();
+	}
+
 	void tickAlarm() {
 		if (destination == null || owner == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var node = destination.resolve(world, owner);
@@ -246,8 +262,20 @@ final class StationNode extends BlockEntity {
 	}
 
 	void tickCore() {
-		if (claim == null || facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
+		if (facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var server = world.getServer();
+		if (restoreFixtures) {
+			if (fixtures == null) {
+				var source = LegacyFacilities.read(server);
+				if (source != null) fixtures = source.fixtures(link(), facility);
+			}
+			if (fixtures != null && fixtures.apply(world, this, breached)) {
+				restoreFixtures = false;
+				fixtures = null;
+				setChanged();
+			}
+		}
+		if (claim == null) return;
 		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:core")) {
 			living.getPersistentData().store("containment:core", Link.CODEC, link());
 		}
@@ -298,6 +326,8 @@ final class StationNode extends BlockEntity {
 		output.putInt("counter", counter);
 		output.putLong("suppression_until", suppressionUntil);
 		output.putBoolean("alarm", alarm);
+		output.putBoolean("restore_fixtures", restoreFixtures);
+		output.storeNullable("breached", UUIDUtil.CODEC, breached);
 		output.putLong("revision", version);
 	}
 
@@ -316,6 +346,8 @@ final class StationNode extends BlockEntity {
 		counter = input.getIntOr("counter", -1);
 		suppressionUntil = input.getLongOr("suppression_until", 0);
 		alarm = input.getBooleanOr("alarm", false);
+		restoreFixtures = input.getBooleanOr("restore_fixtures", false);
+		breached = input.read("breached", UUIDUtil.CODEC).orElse(null);
 		version = input.getLongOr("revision", 0);
 	}
 }

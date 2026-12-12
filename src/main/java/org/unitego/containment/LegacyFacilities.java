@@ -32,7 +32,14 @@ final class LegacyFacilities extends SavedData {
 		return server.overworld().getDataStorage().get(TYPE);
 	}
 
-	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown) {}
+	LegacyFixtures fixtures(StationNode.Link link, UUID facility) {
+		var unit = units.get(link.unit());
+		if (unit == null || unit.read("facility", UUIDUtil.CODEC).filter(facility::equals).isEmpty()
+				|| unit.read("position", GlobalPos.CODEC).filter(link.position()::equals).isEmpty()) return null;
+		return new LegacyFixtures(link, unit);
+	}
+
+	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown, UUID breached) {}
 
 	Optional<Core> core(MinecraftServer server, UUID facility, UUID id, GlobalPos position, UUID specimenId) {
 		var unit = units.get(id);
@@ -43,11 +50,13 @@ final class LegacyFacilities extends SavedData {
 		if (owner == null) return Optional.empty();
 		long cooldown = unit.getLongOr("suppressor_cooldown", 0);
 		StationNode.Claim claim = null;
+		UUID breached = null;
 		long version = 0;
 		int counter = -1;
 		if (specimenId != null) {
 			var subject = account.getCompoundOrEmpty("specimens").getCompoundOrEmpty(specimenId.toString());
-			if (!"CONTAINED".equals(subject.getStringOr("state", ""))
+			var state = subject.getStringOr("state", "");
+			if (!("CONTAINED".equals(state) || "BREACHED".equals(state))
 					|| subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
 					|| !subject.read("unit_id", UUIDUtil.CODEC).orElse(id).equals(id)) return Optional.empty();
 			var entity = subject.read("entity", UUIDUtil.CODEC).orElse(null);
@@ -55,10 +64,11 @@ final class LegacyFacilities extends SavedData {
 			version = subject.getLongOr("claim_version", -1);
 			counter = subject.getIntOr("qliphoth", -1);
 			if (entity == null || species == null || version < 0 || version == Long.MAX_VALUE || counter < 0) return Optional.empty();
-			claim = new StationNode.Claim(entity, species);
+			if ("BREACHED".equals(state)) breached = entity;
+			else claim = new StationNode.Claim(entity, species);
 		}
 		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server))
-				? Optional.of(new Core(owner, claim, version, counter, cooldown)) : Optional.empty();
+				? Optional.of(new Core(owner, claim, version, counter, cooldown, breached)) : Optional.empty();
 	}
 
 	Optional<StationNode.Link> station(UUID owner, UUID binding, GlobalPos station, boolean terminal) {

@@ -715,6 +715,45 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void legacyDoorIdentitiesPairOnlyReciprocalLinksAndKeepDamageWhilePartnerIsUnloaded() {
+			var other = DOOR.north(3);
+			var inner = GlobalPos.of(Level.OVERWORLD, DOOR);
+			var outer = GlobalPos.of(Level.OVERWORLD, other);
+			var unit = new CompoundTag();
+			unit.store("doors", GlobalPos.CODEC.listOf(), List.of(inner, outer));
+			var left = new CompoundTag();
+			left.store("door", GlobalPos.CODEC, inner);
+			left.store("value", GlobalPos.CODEC, outer);
+			var right = new CompoundTag();
+			right.store("door", GlobalPos.CODEC, outer);
+			right.store("value", GlobalPos.CODEC, inner);
+			var damage = new CompoundTag();
+			damage.store("door", GlobalPos.CODEC, inner);
+			damage.putInt("value", 80);
+			unit.store("door_damage", CompoundTag.CODEC.listOf(), List.of(damage));
+			unit.store("airlocks", CompoundTag.CODEC.listOf(), List.of(left));
+			assertNull(new LegacyFixtures(core.link(), unit).partner(DOOR));
+			unit.store("airlocks", CompoundTag.CODEC.listOf(), List.of(left, right));
+			var links = new LegacyFixtures(core.link(), unit);
+			var access = new DoorAccess(DOOR, blocks.get(DOOR));
+			var partner = new DoorAccess(other, blocks.get(DOOR));
+			access.setLevel(level);
+			partner.setLevel(level);
+			blocks.put(other, blocks.get(DOOR));
+			doReturn(access).when(level).getBlockEntity(DOOR);
+			doReturn(partner).when(level).getBlockEntity(other);
+			when(level.isLoaded(other)).thenReturn(false);
+			assertFalse(links.apply(level, core, null));
+			assertEquals(80, access.damage());
+			assertFalse(access.canOpen(level));
+			verify(level, never()).getBlockEntity(other);
+			when(level.isLoaded(other)).thenReturn(true);
+			assertTrue(links.apply(level, core, null));
+			assertEquals(other, access.paired());
+			assertEquals(DOOR, partner.paired());
+		}
+
+		@Test
 		void interlockChecksBothDoorIdentitiesAndNeverReadsAnUnloadedPartner() {
 			var outer = DOOR.north(3);
 			var innerAccess = new DoorAccess(DOOR, blocks.get(DOOR));
