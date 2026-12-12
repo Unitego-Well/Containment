@@ -51,6 +51,11 @@ final class FacilityBlocks {
 	static final DeferredItem<Item> TRACE = ITEMS.registerItem("anomaly_trace_carrier", Item::new);
 	static final DeferredItem<Item> ECHO = ITEMS.registerItem("echo_shard", Item::new);
 	static final DeferredItem<Item> REPRESSOR = ITEMS.registerItem("repression_suppressor", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<Item> SEALER = ITEMS.registerItem("relocation_sealer", Item::new, properties -> properties.stacksTo(1));
+	static final DeferredItem<BorrowedTool> LOAN = ITEMS.registerItem("borrowed_abnormality_tool", BorrowedTool::new);
+	static final DeferredHolder<DataComponentType<?>, DataComponentType<BorrowedTool.Receipt>> RECEIPT = COMPONENTS.register(
+			"borrowed_abnormality_tool", () -> DataComponentType.<BorrowedTool.Receipt>builder().persistent(BorrowedTool.Receipt.CODEC)
+					.networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(BorrowedTool.Receipt.CODEC)).build());
 	static final DeferredHolder<DataComponentType<?>, DataComponentType<Intake.Egg>> TOKEN = COMPONENTS.register(
 			"dormant_egg", () -> DataComponentType.<Intake.Egg>builder().persistent(Intake.Egg.CODEC)
 					.networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(Intake.Egg.CODEC)).build());
@@ -97,7 +102,7 @@ final class FacilityBlocks {
 		ITEMS.register(bus);
 		bus.addListener((BuildCreativeModeTabContentsEvent event) -> {
 			if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
-				for (var item : ITEMS.getEntries()) if (item.get() != EGG.get()) event.accept(item.get());
+				for (var item : ITEMS.getEntries()) if (item.get() != EGG.get() && item.get() != LOAN.get()) event.accept(item.get());
 			}
 		});
 	}

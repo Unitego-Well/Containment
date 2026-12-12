@@ -7,6 +7,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -14,6 +15,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import org.unitego.seedoflight.api.containment.FacilityService;
 
@@ -80,10 +83,41 @@ final class SpecimenIntake {
 		return true;
 	}
 
+	static boolean seal(ServerPlayer actor, StationNode node) {
+		if (!node.accessible(actor) || node.claim() == null || node.facility() == null) return false;
+		var level = actor.level();
+		var server = level.getServer();
+		var ledger = FacilityLedger.get(server);
+		var intake = ledger.intake(actor.getUUID(), node.facility());
+		int slot = actor.getInventory().getFreeSlot();
+		if (slot < 0 || intake == null || ledger.active(actor.getUUID(), node.facility())) return false;
+		var room = FacilityRoom.scan(level, node);
+		if (room == null || room.open() || !node.claim().present(level, room)) return false;
+		var subject = (LivingEntity) level.getEntity(node.claim().entity());
+		if (subject.isPassenger() || subject.isVehicle() || subject.getPersistentData().getLongOr("containment:relocate", 0) > level.getGameTime()) return false;
+		var report = new ProblemReporter.Collector();
+		var output = TagValueOutput.createWithContext(report, level.registryAccess());
+		subject.saveWithoutId(output);
+		if (!report.isEmpty()) return false;
+		var stack = new ItemStack(FacilityBlocks.EGG.get());
+		var species = node.claim().species();
+		var egg = intake.seal(species, subject.getUUID(), node.version(), output.buildResult());
+		if (egg == null) return false;
+		stack.set(FacilityBlocks.TOKEN.get(), egg);
+		stack.set(DataComponents.CUSTOM_NAME, StationDialogs.text("egg", species.toString()));
+		node.release(actor, FacilityService.find(server).orElseThrow());
+		subject.discard();
+		actor.getInventory().setItem(slot, stack);
+		actor.getInventory().setChanged();
+		ledger.setDirty();
+		return true;
+	}
+
 	static boolean place(ServerPlayer actor, StationNode node, ItemStack stack) {
 		if (!node.accessible(actor) || node.claim() != null || node.facility() == null) return false;
 		var egg = stack.get(FacilityBlocks.TOKEN.get());
-		if (egg == null || egg.relocated() || egg.origin().isPresent()) return false;
+		if (egg == null || egg.origin().filter(origin -> !origin.equals(node.link().position())).isPresent()
+				|| egg.unit().filter(id -> !id.equals(node.link().unit())).isPresent()) return false;
 		var level = actor.level();
 		var server = level.getServer();
 		var ledger = FacilityLedger.get(server);
@@ -100,6 +134,13 @@ final class SpecimenIntake {
 			}).isEmpty()) return false;
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(egg.species()).orElseThrow();
 			if (!(type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity specimen)) return false;
+			var saved = intake.snapshot(egg);
+			if (saved != null) {
+				var report = new ProblemReporter.Collector();
+				specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
+				if (!report.isEmpty() || !specimen.getUUID().equals(egg.specimen()) || !specimen.isAlive()) return false;
+				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + 1200);
+			}
 			var bounds = room.bounds();
 			for (var position : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
 					BlockPos.containing(bounds.maxX - 1, bounds.maxY - 1, bounds.maxZ - 1))) {
@@ -107,8 +148,9 @@ final class SpecimenIntake {
 				specimen.absSnapTo(position.getX() + 0.5, position.getY(), position.getZ() + 0.5, 0, 0);
 				if (!level.noCollision(specimen)) continue;
 				if (!level.addFreshEntity(specimen)) break;
-				if (!node.assign(specimen, service)) break;
+				if (!node.assign(specimen, service, egg.version())) break;
 				placed = true;
+				intake.finish(egg);
 				stack.shrink(1);
 				ledger.setDirty();
 				return true;

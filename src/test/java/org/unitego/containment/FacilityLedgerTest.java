@@ -2,6 +2,7 @@ package org.unitego.containment;
 
 import com.mojang.serialization.JsonOps;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
@@ -36,6 +37,25 @@ class FacilityLedgerTest {
 	private WorkQueue.Session session(UUID worker, UUID target) {
 		return new WorkQueue.Session(owner, worker, Level.OVERWORLD, new Assignment(facility, target, 1, SPECIES, TYPE),
 				PROGRAM, (entity, id, claim) -> SiteStatus.ACTIVE);
+	}
+
+	@Test
+	void relocationStoresThePayloadOnlyOnTheServerAndRejectsReplay() {
+		var intake = new Intake();
+		var data = new CompoundTag();
+		data.putInt("Phase", 3);
+		var egg = intake.seal(SPECIES, unit, 5, data);
+		assertNotNull(egg);
+		data.putInt("Phase", 1);
+		assertNull(intake.seal(SPECIES, unit, 6, data));
+		var restored = Intake.CODEC.parse(NbtOps.INSTANCE, Intake.CODEC.encodeStart(NbtOps.INSTANCE, intake).getOrThrow()).getOrThrow();
+		assertTrue(restored.consume(egg));
+		assertEquals(3, restored.snapshot(egg).getIntOr("Phase", -1));
+		restored.restore(egg);
+		assertTrue(restored.consume(egg));
+		restored.finish(egg);
+		assertNull(restored.snapshot(egg));
+		assertFalse(restored.consume(egg));
 	}
 
 	@Test

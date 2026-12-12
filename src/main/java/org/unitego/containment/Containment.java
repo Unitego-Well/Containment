@@ -44,7 +44,7 @@ public final class Containment {
 		event.addRetainedListener(WorkRewards.KEY, new WorkRewards(items));
 		event.addRetainedListener(Blueprints.KEY, new Blueprints(items));
 		event.addRetainedListener(WorkPrograms.KEY, new WorkPrograms());
-		if (STANDALONE) event.addRetainedListener(ToolPrograms.KEY, new ToolPrograms());
+		if (STANDALONE) event.addRetainedListener(ToolPrograms.KEY, new ToolPrograms(items));
 	}
 
 	private static void complete(WorkCompletedEvent event) {

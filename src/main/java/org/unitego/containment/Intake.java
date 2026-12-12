@@ -29,26 +29,29 @@ final class Intake {
 			Identifier.CODEC.listOf().fieldOf("choices").forGetter(Intake::options),
 			Codec.LONG.fieldOf("paid").forGetter(Intake::paid),
 			Codec.LONG.fieldOf("revision").forGetter(Intake::revision),
-			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Egg.CODEC).fieldOf("eggs").forGetter(intake -> intake.eggs)
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Egg.CODEC).fieldOf("eggs").forGetter(intake -> intake.eggs),
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, CompoundTag.CODEC).optionalFieldOf("sealed", Map.of()).forGetter(intake -> intake.sealed)
 	).apply(fields, Intake::new));
 	private List<Identifier> options;
 	private long paid;
 	private long revision;
 	private final Map<UUID, Egg> eggs;
+	private final Map<UUID, CompoundTag> sealed;
 
-	Intake() { this(List.of(), 0, 0, Map.of()); }
-	private Intake(List<Identifier> options, long paid, long revision, Map<UUID, Egg> eggs) {
+	Intake() { this(List.of(), 0, 0, Map.of(), Map.of()); }
+	private Intake(List<Identifier> options, long paid, long revision, Map<UUID, Egg> eggs, Map<UUID, CompoundTag> sealed) {
 		if (paid < 0 || revision < 0 || options.size() > 3 || options.isEmpty() && paid != 0
 				|| new HashSet<>(options).size() != options.size()) throw new IllegalArgumentException("Invalid extraction ledger");
 		this.options = List.copyOf(options);
 		this.paid = paid;
 		this.revision = revision;
 		this.eggs = new HashMap<>(eggs);
+		this.sealed = new HashMap<>(sealed);
 	}
 
 	static Intake readLegacy(CompoundTag account) {
 		var choices = account.read("extraction_choices", Identifier.CODEC.listOf()).orElse(List.of());
-		var previous = new Intake(choices, account.getLongOr("extraction_paid_cost", 0), account.getLongOr("extraction_revision", 0), Map.of());
+		var previous = new Intake(choices, account.getLongOr("extraction_paid_cost", 0), account.getLongOr("extraction_revision", 0), Map.of(), Map.of());
 		var subjects = account.getCompoundOrEmpty("specimens");
 		for (var key : subjects.keySet()) {
 			var data = subjects.getCompoundOrEmpty(key);
@@ -57,7 +60,8 @@ final class Intake {
 			long version = data.getLongOr("claim_version", -1);
 			if (version < 0 || species == null) continue;
 			var id = UUID.fromString(key);
-			previous.eggs.put(id, new Egg(species, id, version, false, Optional.empty(), Optional.empty()));
+			previous.eggs.put(id, new Egg(species, id, version, data.getLongOr("migration_expire_game_time", 0) > 0,
+					data.read("unit", GlobalPos.CODEC), data.read("unit_id", UUIDUtil.CODEC)));
 		}
 		return previous;
 	}
@@ -85,4 +89,13 @@ final class Intake {
 	}
 	boolean consume(Egg egg) { return eggs.remove(egg.specimen, egg); }
 	void restore(Egg egg) { eggs.putIfAbsent(egg.specimen, egg); }
+	Egg seal(Identifier species, UUID entity, long version, CompoundTag data) {
+		if (eggs.containsKey(entity) || version < 0 || version == Long.MAX_VALUE) return null;
+		var egg = new Egg(species, entity, version + 1, true, Optional.empty(), Optional.empty());
+		eggs.put(entity, egg);
+		sealed.put(entity, data.copy());
+		return egg;
+	}
+	CompoundTag snapshot(Egg egg) { return sealed.get(egg.specimen); }
+	void finish(Egg egg) { sealed.remove(egg.specimen); }
 }

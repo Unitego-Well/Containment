@@ -168,11 +168,13 @@ final class StationNode extends BlockEntity {
 				!(entity instanceof Player || entity instanceof Employee) && entity.isAlive() && room.inside(entity.blockPosition())
 						&& supported(service, entity));
 		if (candidates.size() != 1) return false;
-		return assign(candidates.getFirst(), service);
+		return assign(candidates.getFirst(), service, 0);
 	}
 
-	boolean assign(LivingEntity specimen, FacilityService service) {
-		if (claim != null || !specimen.isAlive() || !supported(service, specimen)) return false;
+	boolean assign(LivingEntity specimen, FacilityService service, long previous) {
+		if (claim != null || !specimen.isAlive() || !supported(service, specimen) || previous < 0) return false;
+		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
+		if (last >= Long.MAX_VALUE - 1) return false;
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
@@ -180,7 +182,8 @@ final class StationNode extends BlockEntity {
 		counter = risk.counter();
 		alarm = false;
 		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
-		version++;
+		version = last + 1;
+		specimen.getPersistentData().putLong("containment:version", version);
 		setChanged();
 		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(specimen, false));
 		return true;

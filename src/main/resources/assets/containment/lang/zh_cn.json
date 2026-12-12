@@ -23,6 +23,8 @@
   "item.lobecorp.echo_shard": "回响碎片",
   "item.lobecorp.anomaly_trace_carrier": "异常痕迹载体",
   "item.lobecorp.repression_suppressor": "压迫抑止具",
+  "item.lobecorp.relocation_sealer": "封存迁移具",
+  "item.lobecorp.borrowed_abnormality_tool": "借用异想体工具",
   "entity.lobecorp.facility_employee": "设施员工",
   "key.category.lobecorp.containment": "收容管理",
   "key.lobecorp.containment.work": "工作互动",

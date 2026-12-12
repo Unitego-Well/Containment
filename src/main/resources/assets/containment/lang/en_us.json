@@ -23,6 +23,8 @@
   "item.lobecorp.echo_shard": "Echo Fragment",
   "item.lobecorp.anomaly_trace_carrier": "Anomaly Trace Carrier",
   "item.lobecorp.repression_suppressor": "Repression Suppressor",
+  "item.lobecorp.relocation_sealer": "Relocation Sealer",
+  "item.lobecorp.borrowed_abnormality_tool": "Borrowed Abnormality Tool",
   "entity.lobecorp.facility_employee": "Facility Employee",
   "key.category.lobecorp.containment": "Containment",
   "key.lobecorp.containment.work": "Work interaction",

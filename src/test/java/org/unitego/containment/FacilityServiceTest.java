@@ -139,7 +139,7 @@ class FacilityServiceTest {
 	}
 
 	private void reload(int energy, Identifier species) {
-		var tools = new ToolPrograms();
+		var tools = new ToolPrograms(ITEMS);
 		tools.apply(Map.of(), null, null);
 		doReturn(tools).when(managers).getListener(ToolPrograms.KEY);
 		var programs = new WorkPrograms();
@@ -327,11 +327,15 @@ class FacilityServiceTest {
 					""");
 			tools.apply(tools.prepare(data, null), data, null);
 			assertTrue(tools.use(player, core, false));
+			var first = slots[0].copy();
+			assertTrue(tools.validReceipt(player, first));
 			when(level.getGameTime()).thenReturn(40L);
 			advance(1);
+			assertTrue(slots[0].isEmpty());
 			assertFalse(tools.use(player, core, true));
 			verify(player, never()).heal(anyFloat());
 			assertTrue(tools.use(player, core, false));
+			assertFalse(tools.validReceipt(player, first));
 			when(level.getGameTime()).thenReturn(41L);
 			assertTrue(tools.use(player, core, true));
 			verify(player).heal(3F);
@@ -582,6 +586,17 @@ class FacilityServiceTest {
 			advance(1);
 			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void relocatedVersionAlwaysAdvancesEvenOnAFreshCore() {
+			assertFalse(core.assign(specimen, service, Long.MAX_VALUE));
+			assertTrue(core.assign(specimen, service, 77));
+			assertEquals(78, core.version());
+			assertEquals(78, specimen.getPersistentData().getLongOr("containment:version", -1));
+			var fresh = place(FacilityBlocks.CORE.get(), new BlockPos(8, 1, 0));
+			assertTrue(fresh.assign(specimen, service, 79));
+			assertEquals(80, fresh.version());
 		}
 
 		@Test
