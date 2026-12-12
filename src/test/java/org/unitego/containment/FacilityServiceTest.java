@@ -53,6 +53,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -943,6 +945,32 @@ class FacilityServiceTest {
 		assertFalse(ConductorPanel.validSelection(roster, List.of(staff, staff)));
 		assertFalse(ConductorPanel.validSelection(roster, List.of(UUID.randomUUID())));
 		assertFalse(ConductorPanel.validSelection(List.of(other), roster));
+	}
+
+	@Test
+	void skillOrdersRecheckTheLiveOfferAndTargetInsteadOfTrustingTheDisplayedCooldown() {
+		var caster = mock(Mob.class, withSettings().extraInterfaces(CommandSkills.class));
+		var provider = (CommandSkills) caster;
+		var target = mock(Mob.class);
+		var victim = UUID.randomUUID();
+		var unit = UUID.randomUUID();
+		var data = mock(ConductorData.class);
+		when(level.getEntity(victim)).thenReturn(target);
+		when(caster.getUUID()).thenReturn(unit);
+		var skill = new Offer(RULE, true, 0);
+		var order = new ConductorPanel.Control(worker, -3, victim, BlockPos.ZERO, List.of(unit), List.of(skill));
+		when(provider.commandSkills()).thenReturn(List.of(new Offer(RULE, true, 20)));
+		assertFalse(ConductorPanel.cast(player, data, caster, order));
+		when(provider.commandSkills()).thenReturn(List.of(skill));
+		when(player.hasLineOfSight(target)).thenReturn(true);
+		when(caster.hasLineOfSight(target)).thenReturn(true);
+		assertFalse(ConductorPanel.cast(player, data, caster, order));
+		when(data.canTarget(unit, target)).thenReturn(true);
+		when(provider.commandSkill(RULE, target)).thenReturn(true);
+		assertTrue(ConductorPanel.cast(player, data, caster, order));
+		when(caster.hasLineOfSight(target)).thenReturn(false);
+		assertFalse(ConductorPanel.cast(player, data, caster, order));
+		verify(provider).commandSkill(RULE, target);
 	}
 
 	@Test

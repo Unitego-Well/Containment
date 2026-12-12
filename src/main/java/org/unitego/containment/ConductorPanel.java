@@ -32,6 +32,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.containment.conductor.ConductorData.OrderType;
 import org.unitego.containment.conductor.ConductorOrders;
+import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -50,12 +52,19 @@ final class ConductorPanel {
 	}
 
 	enum Command { JOIN, RELEASE, MOVE, RETURN, STOP, ATTACK }
-	record Control(UUID token, int action, UUID target, BlockPos destination, List<UUID> selection) implements CustomPacketPayload {
+	record Control(UUID token, int action, UUID target, BlockPos destination, List<UUID> selection, List<Offer> skills) implements CustomPacketPayload {
 		static final UUID EMPTY = new UUID(0, 0);
+		static final int SKILL = -3;
+		static final StreamCodec<RegistryFriendlyByteBuf, Offer> OFFER = StreamCodec.composite(
+				Identifier.STREAM_CODEC, Offer::id, ByteBufCodecs.BOOL, Offer::targeted, ByteBufCodecs.VAR_INT, Offer::remainingTicks, Offer::new);
 		static final Type<Control> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Containment.ID, "squad"));
 		static final StreamCodec<RegistryFriendlyByteBuf, Control> CODEC = StreamCodec.composite(
 				UUIDUtil.STREAM_CODEC, Control::token, ByteBufCodecs.VAR_INT, Control::action, UUIDUtil.STREAM_CODEC, Control::target,
-				BlockPos.STREAM_CODEC, Control::destination, UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list(32)), Control::selection, Control::new);
+				BlockPos.STREAM_CODEC, Control::destination, UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list(32)), Control::selection,
+				OFFER.apply(ByteBufCodecs.list(CommandSkills.MAX_OFFERS)), Control::skills, Control::new);
+		Control(UUID token, int action, UUID target, BlockPos destination, List<UUID> selection) {
+			this(token, action, target, destination, selection, List.of());
+		}
 		@Override public Type<Control> type() { return TYPE; }
 	}
 	private record Session(UUID key, int opened, ResourceKey<Level> level, UUID target, BlockPos destination,
@@ -63,7 +72,7 @@ final class ConductorPanel {
 	private final Map<UUID, Session> sessions = new HashMap<>();
 
 	static void register(RegisterPayloadHandlersEvent event) {
-		event.registrar("1").playBidirectional(Control.TYPE, Control.CODEC, (command, context) -> {
+		event.registrar("2").playBidirectional(Control.TYPE, Control.CODEC, (command, context) -> {
 			if (context.player() instanceof ServerPlayer actor && eligible(actor)) {
 				WorkPrograms.current(actor.level().getServer()).conductor.control(actor, command);
 			}
@@ -126,17 +135,43 @@ final class ConductorPanel {
 		boolean accepted = input.action == -1;
 		if (!accepted && previous != null && previous.actions.isEmpty() && previous.key.equals(input.token)
 				&& previous.level == actor.level().dimension() && now - previous.opened < 600
-				&& input.action >= 0 && input.action < Command.values().length && validSelection(previous.members, input.selection)) {
+				&& validSelection(previous.members, input.selection)) {
 			sessions.remove(actor.getUUID());
-			var command = Command.values()[input.action];
-			var members = input.selection.isEmpty() ? previous.members : input.selection;
-			var session = new Session(input.token, now, previous.level, input.target, input.destination, members, List.of(command));
-			accepted = execute(actor, session, command);
+			if (input.action == Control.SKILL) {
+				accepted = cast(actor, input);
+			} else if (input.action >= 0 && input.action < Command.values().length && input.skills.isEmpty()) {
+				var command = Command.values()[input.action];
+				var members = input.selection.isEmpty() ? previous.members : input.selection;
+				var session = new Session(input.token, now, previous.level, input.target, input.destination, members, List.of(command));
+				accepted = execute(actor, session, command);
+			}
 		}
-		var roster = nearby(actor, ConductorData.get(server)).stream().map(Mob::getUUID).toList();
+		var units = nearby(actor, ConductorData.get(server));
+		var roster = units.stream().map(Mob::getUUID).toList();
+		int focus = input.selection.size() == 1 ? roster.indexOf(input.selection.getFirst()) : -1;
+		var skills = focus < 0 ? List.<Offer>of() : CommandSkills.available(units.get(focus));
 		var key = UUID.randomUUID();
 		sessions.put(actor.getUUID(), new Session(key, now, actor.level().dimension(), null, null, roster, List.of()));
-		PacketDistributor.sendToPlayer(actor, new Control(key, accepted ? -1 : -2, Control.EMPTY, BlockPos.ZERO, roster));
+		PacketDistributor.sendToPlayer(actor, new Control(key, accepted ? -1 : -2, focus < 0 ? Control.EMPTY : roster.get(focus), BlockPos.ZERO, roster, skills));
+	}
+
+	static boolean cast(ServerPlayer actor, Control request) {
+		if (request.selection.size() != 1 || request.skills.size() != 1) return false;
+		var level = actor.level();
+		var data = ConductorData.get(level.getServer());
+		if (!(level.getEntity(request.selection.getFirst()) instanceof Mob caster) || !member(actor, data, caster)) return false;
+		return cast(actor, data, caster, request);
+	}
+
+	static boolean cast(ServerPlayer actor, ConductorData data, Mob caster, Control request) {
+		if (!(caster instanceof CommandSkills provider)) return false;
+		var skill = request.skills.getFirst();
+		if (skill.remainingTicks() != 0 || !CommandSkills.available(caster).contains(skill)) return false;
+		if (!skill.targeted()) return request.target.equals(Control.EMPTY) && provider.commandSkill(skill.id(), caster);
+		if (!(actor.level().getEntity(request.target) instanceof Mob target) || target instanceof Employee
+				|| actor.distanceToSqr(target) > 32 * 32 || actor.isAlliedTo(target) || !actor.hasLineOfSight(target)
+				|| !caster.hasLineOfSight(target) || !data.canTarget(caster.getUUID(), target)) return false;
+		return provider.commandSkill(skill.id(), target);
 	}
 
 	void open(ServerPlayer actor) {

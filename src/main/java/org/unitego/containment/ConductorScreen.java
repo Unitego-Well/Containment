@@ -21,6 +21,7 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import org.lwjgl.glfw.GLFW;
 import org.unitego.containment.ConductorPanel.Command;
 import org.unitego.containment.ConductorPanel.Control;
+import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.HashSet;
 import java.util.List;
@@ -42,6 +43,9 @@ public final class ConductorScreen extends Screen {
 	private final Set<Integer> down = new HashSet<>();
 	private final Set<UUID> selected = new HashSet<>();
 	private List<UUID> members = List.of();
+	private List<Offer> skills = List.of();
+	private Offer aiming;
+	private int skillOffset;
 	private UUID token = Control.EMPTY;
 	private UUID following;
 	private Command action = Command.MOVE;
@@ -81,8 +85,8 @@ public final class ConductorScreen extends Screen {
 		if (!active()) { onClose(); return; }
 		if (errorTicks > 0) errorTicks--;
 		if (--refresh <= 0) {
-			ClientPacketDistributor.sendToServer(new Control(Control.EMPTY, -1, Control.EMPTY, owner.blockPosition(), List.of()));
-			refresh = 100;
+			ClientPacketDistributor.sendToServer(new Control(Control.EMPTY, -1, Control.EMPTY, owner.blockPosition(), List.copyOf(selected)));
+			refresh = selected.size() == 1 ? 20 : 100;
 		}
 	}
 
@@ -90,6 +94,9 @@ public final class ConductorScreen extends Screen {
 		token = update.token();
 		members = List.copyOf(update.selection());
 		selected.retainAll(members);
+		skills = selected.size() == 1 && selected.contains(update.target()) ? List.copyOf(update.skills()) : List.of();
+		if (aiming != null && !skills.contains(aiming)) aiming = null;
+		skillOffset = Math.clamp(skillOffset, 0, Math.max(0, skills.size() - rows()));
 		if (following != null && !members.contains(following)) following = null;
 		if (update.action() == -2) errorTicks = 50;
 		first = Math.clamp(first, 0, Math.max(0, members.size() - rows()));
@@ -138,7 +145,8 @@ public final class ConductorScreen extends Screen {
 	}
 
 	@Override public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
-		if (mouseX < CARD_WIDTH + 8 && members.size() > rows()) first = Math.clamp(first - (int) Math.signum(vertical), 0, members.size() - rows());
+		if (mouseX >= width - CARD_WIDTH - 8 && skills.size() > rows()) skillOffset = Math.clamp(skillOffset - (int) Math.signum(vertical), 0, skills.size() - rows());
+		else if (mouseX < CARD_WIDTH + 8 && members.size() > rows()) first = Math.clamp(first - (int) Math.signum(vertical), 0, members.size() - rows());
 		else zoom = Math.clamp(zoom - 3 * vertical, 6, 80);
 		return true;
 	}
@@ -146,6 +154,7 @@ public final class ConductorScreen extends Screen {
 	private int barWidth() { return Math.clamp((width - 12) / BAR.size(), 1, 94); }
 	private int barLeft() { return (width - barWidth() * BAR.size()) / 2; }
 	private void choose(Command next) {
+		aiming = null;
 		action = next;
 		if (next == Command.STOP || next == Command.RETURN) send(next, null, owner.blockPosition());
 	}
@@ -157,7 +166,19 @@ public final class ConductorScreen extends Screen {
 			if (index < BAR.size()) choose(BAR.get(index));
 			return true;
 		}
+		if (!skills.isEmpty() && event.x() >= width - CARD_WIDTH - 8 && event.y() >= 28 && event.y() < 28 + rows() * CARD_HEIGHT) {
+			int index = skillOffset + (int) (event.y() - 28) / CARD_HEIGHT;
+			if (index < skills.size() && skills.get(index).remainingTicks() == 0) {
+				aiming = skills.get(index);
+				if (!aiming.targeted()) cast(null);
+			}
+			return true;
+		}
 		if (event.x() <= CARD_WIDTH + 8 && event.y() >= 8 && event.y() < 28 + rows() * CARD_HEIGHT) {
+			skills = List.of();
+			aiming = null;
+			skillOffset = 0;
+			refresh = 5;
 			if (event.y() < 28) { selected.clear(); following = null; return true; }
 			int index = first + (int) (event.y() - 28) / CARD_HEIGHT;
 			if (index < members.size()) {
@@ -182,11 +203,25 @@ public final class ConductorScreen extends Screen {
 				nearest = mob;
 			}
 		}
+		if (aiming != null) {
+			if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) aiming = null;
+			else if (nearest != null) cast(nearest);
+			return true;
+		}
 		var command = event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT ? Command.MOVE : action;
 		if (command == Command.MOVE && hit.getType() != HitResult.Type.BLOCK) return true;
 		if (command != Command.MOVE && nearest == null) return true;
 		send(command, nearest, hit.getBlockPos().relative(hit.getDirection()));
 		return true;
+	}
+
+	private void cast(Mob target) {
+		if (Control.EMPTY.equals(token) || selected.size() != 1) return;
+		ClientPacketDistributor.sendToServer(new Control(token, Control.SKILL, target == null ? Control.EMPTY : target.getUUID(),
+				owner.blockPosition(), List.copyOf(selected), List.of(aiming)));
+		aiming = null;
+		token = Control.EMPTY;
+		refresh = 20;
 	}
 
 	private void send(Command command, Mob target, BlockPos point) {
@@ -209,6 +244,16 @@ public final class ConductorScreen extends Screen {
 				graphics.text(font, font.plainSubstrByWidth(mob.getName().getString() + " #" + mob.getId(), CARD_WIDTH - 8), 11, top + 3, 0xFFFFFFFF);
 				graphics.fill(10, top + 15, 10 + (int) (CARD_WIDTH * Math.clamp(mob.getHealth() / mob.getMaxHealth(), 0, 1)), top + 17, 0xFF74D69C);
 			}
+		}
+		for (int index = skillOffset; index < Math.min(skillOffset + rows(), skills.size()); index++) {
+			var skill = skills.get(index);
+			int top = 28 + (index - skillOffset) * CARD_HEIGHT;
+			int pos = width - CARD_WIDTH - 8;
+			var label = Component.translatable(skill.id().toLanguageKey("entity_skill")).getString();
+			var remaining = skill.remainingTicks() > 0 ? " " + Math.ceilDiv(skill.remainingTicks(), 20) + "s" : "";
+			graphics.fill(pos, top, width - 6, top + 19, skill.equals(aiming) ? 0xEE705330 : 0xDD181C23);
+			graphics.text(font, font.plainSubstrByWidth(label, CARD_WIDTH - 9 - font.width(remaining)) + remaining,
+					pos + 4, top + 5, remaining.isEmpty() ? 0xFFFECA62 : 0xFFA0A0A0);
 		}
 		int start = barLeft();
 		for (int index = 0; index < BAR.size(); index++) {
