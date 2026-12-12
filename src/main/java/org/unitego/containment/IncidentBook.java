@@ -4,12 +4,15 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
@@ -41,17 +44,20 @@ final class IncidentBook {
 	static final Codec<IncidentBook> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Breach.CODEC).fieldOf("escaped").forGetter(book -> book.escaped),
 			UUIDUtil.CODEC.listOf(0, 3).fieldOf("remaining").forGetter(book -> List.copyOf(book.remaining)),
-			Codec.unboundedMap(UUIDUtil.STRING_CODEC, WORKERS).fieldOf("blessings").forGetter(book -> book.blessings)
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, WORKERS).fieldOf("blessings").forGetter(book -> book.blessings),
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Breach.CODEC).optionalFieldOf("recalls", Map.of()).forGetter(book -> book.recalls)
 	).apply(fields, IncidentBook::new));
 	private final Map<UUID, Breach> escaped;
 	private final Set<UUID> remaining;
 	private final Map<UUID, Set<UUID>> blessings;
+	private final Map<UUID, Breach> recalls;
 
-	IncidentBook() { this(Map.of(), List.of(), Map.of()); }
-	private IncidentBook(Map<UUID, Breach> escaped, List<UUID> remaining, Map<UUID, Set<UUID>> blessings) {
+	IncidentBook() { this(Map.of(), List.of(), Map.of(), Map.of()); }
+	private IncidentBook(Map<UUID, Breach> escaped, List<UUID> remaining, Map<UUID, Set<UUID>> blessings, Map<UUID, Breach> recalls) {
 		this.escaped = new HashMap<>(escaped);
 		this.remaining = new HashSet<>(remaining);
 		this.blessings = new HashMap<>(blessings);
+		this.recalls = new HashMap<>(recalls);
 	}
 
 	static IncidentBook legacy(CompoundTag account) {
@@ -78,6 +84,7 @@ final class IncidentBook {
 	}
 
 	void breach(UUID entity, Breach entry) {
+		recalls.remove(entity);
 		escaped.put(entity, entry);
 		if (!remaining.isEmpty() || !BIRDS.contains(entry.species)) return;
 		var selected = new HashSet<UUID>();
@@ -92,6 +99,42 @@ final class IncidentBook {
 
 	int remaining() { return remaining.size(); }
 	void cancel() { remaining.clear(); }
+
+	void recallAll(long deadline) {
+		cancel();
+		escaped.forEach((entity, record) -> recalls.put(entity, new Breach(record.specimen, record.species, record.core, deadline)));
+		escaped.clear();
+	}
+
+	Breach recall(UUID entity, GlobalPos core) {
+		var entry = recalls.get(entity);
+		return entry != null && entry.core.equals(core) ? entry : null;
+	}
+
+	void purgeLoaded(MinecraftServer server, UUID facility) {
+		for (var id : List.copyOf(recalls.keySet())) {
+			for (var level : server.getAllLevels()) {
+				if (level.getEntity(id) instanceof LivingEntity subject && retired(subject, facility)) subject.discard();
+			}
+		}
+	}
+
+	private boolean retired(LivingEntity entity, UUID facility) {
+		var record = recalls.get(entity.getUUID());
+		var data = entity.getPersistentData();
+		return record != null && data.getBooleanOr("containment:breached", false)
+				&& data.read("containment:issuer", UUIDUtil.CODEC).filter(facility::equals).isPresent()
+				&& record.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+	}
+
+	static void join(EntityJoinLevelEvent event) {
+		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
+				|| !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
+		var id = subject.getPersistentData().read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+		if (id == null) return;
+		var book = FacilityLedger.get(level.getServer()).incidents(id);
+		if (book != null && book.retired(subject, id)) event.setCanceled(true);
+	}
 	boolean suppress(UUID entity) {
 		var previous = escaped.remove(entity);
 		return previous != null && remaining.remove(previous.specimen) && remaining.isEmpty();

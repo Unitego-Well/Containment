@@ -25,6 +25,7 @@ import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 final class StationNode extends BlockEntity {
@@ -326,6 +327,17 @@ final class StationNode extends BlockEntity {
 	void tickCore() {
 		if (facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var server = world.getServer();
+		if (breached != null && claim == null && recovery == null) {
+			var ledger = FacilityLedger.get(server);
+			var book = ledger.incidents(facility);
+			var recall = book == null ? null : book.recall(breached, link().position());
+			if (recall != null) {
+				recovery = new LegacyFacilities.Recovery(recall.specimen(), recall.species(), Optional.empty(), recall.cooldown());
+				breached = null;
+				alarm = false;
+				setChanged();
+			}
+		}
 		if (restoreFixtures) {
 			if (fixtures == null) {
 				var source = LegacyFacilities.read(server);
@@ -380,6 +392,20 @@ final class StationNode extends BlockEntity {
 				StationWork.breach(world, room.nearestDoor(subject.position()), subject, owner);
 			}
 		}
+	}
+
+	@Override
+	public void preRemoveSideEffects(BlockPos position, BlockState state) {
+		super.preRemoveSideEffects(position, state);
+		if (facility == null || !(level instanceof ServerLevel world) || kind() != StationBlock.Kind.CORE) return;
+		var server = world.getServer();
+		var ledger = FacilityLedger.get(server);
+		var book = ledger.incidents(facility);
+		if (book == null) return;
+		book.cancel();
+		ledger.clearDeadline(facility, unit);
+		WorkPrograms.current(server).queue.cancel(owner, facility, unit);
+		ledger.setDirty();
 	}
 
 	@Override

@@ -71,6 +71,19 @@ class FacilityLedgerTest {
 		assertTrue(restored.bless(unit, UUID.randomUUID(), 2));
 	}
 
+	@Test void emergencyRecallRestoresOnlyTheMatchingCoreAndInvalidatesOldSuppression() {
+		var book = ledger.incidents(facility);
+		var home = GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO);
+		book.breach(unit, new IncidentBook.Breach(unit, IncidentBook.SWAN, home, 0));
+		book.recallAll(410);
+		var saved = IncidentBook.CODEC.encodeStart(NbtOps.INSTANCE, book).getOrThrow();
+		var restored = IncidentBook.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertFalse(restored.retaliate(unit, 999, 40));
+		assertNull(restored.recall(unit, GlobalPos.of(Level.NETHER, BlockPos.ZERO)));
+		assertEquals(410, restored.recall(unit, home).cooldown());
+		assertFalse(restored.suppress(unit));
+	}
+
 	@Test void wildSlotsUseFloorDivisionAndRejectStaleReleases() {
 		var state = new WildClaims(Map.of());
 		var region = WildClaims.Region.at(GlobalPos.of(Level.OVERWORLD, new BlockPos(-1, 64, -257)), SPECIES);

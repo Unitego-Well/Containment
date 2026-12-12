@@ -27,6 +27,7 @@ public final class Containment {
 			EggShell.init(bus);
 			NeoForge.EVENT_BUS.addListener(WildClaims::removed);
 			NeoForge.EVENT_BUS.addListener(IncidentBook::damage);
+			NeoForge.EVENT_BUS.addListener(IncidentBook::join);
 			NeoForge.EVENT_BUS.addListener(Challenges::tick);
 			NeoForge.EVENT_BUS.addListener(Sweeper::drops);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::teleport);

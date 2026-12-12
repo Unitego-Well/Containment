@@ -66,7 +66,12 @@ final class StandaloneFacilities implements FacilityService {
 
 	@Override
 	public boolean terminateShift(ServerPlayer supervisor, UUID facility, long balancePenalty) {
-		if (!eligible(supervisor) || !FacilityLedger.get(server).terminate(supervisor.getUUID(), facility, balancePenalty)) return false;
+		if (!eligible(supervisor)) return false;
+		var ledger = FacilityLedger.get(server);
+		if (!ledger.terminate(supervisor.getUUID(), facility, balancePenalty)) return false;
+		var incidents = ledger.incidents(facility);
+		incidents.recallAll(server.overworld().getGameTime() + 200);
+		incidents.purgeLoaded(server, facility);
 		WorkPrograms.current(server).queue.cancelFacility(facility);
 		return true;
 	}
