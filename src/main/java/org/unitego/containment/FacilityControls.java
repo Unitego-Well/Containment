@@ -23,17 +23,23 @@ public final class FacilityControls {
 	@SubscribeEvent
 	public static void keys(RegisterKeyMappingsEvent event) {
 		if (!Containment.STANDALONE) return;
+		var commands = new KeyMapping.Category(Identifier.parse("lobecorp:conductor"));
+		event.registerCategory(commands);
 		var category = new KeyMapping.Category(Identifier.parse("lobecorp:containment"));
 		event.registerCategory(category);
 		work = new KeyMapping("key.lobecorp.containment.work", GLFW.GLFW_KEY_R, category);
 		event.register(work);
-		conductor = new KeyMapping("key.lobecorp.conductor.toggle", GLFW.GLFW_KEY_K, category);
+		conductor = new KeyMapping("key.lobecorp.conductor.toggle", GLFW.GLFW_KEY_K, commands);
 		event.register(conductor);
+		ConductorScreen.register(event, commands);
 	}
 
 	@SubscribeEvent
 	public static void handlers(RegisterClientPayloadHandlersEvent event) {
 		if (!Containment.STANDALONE) return;
+		event.register(ConductorPanel.Control.TYPE, (message, context) -> {
+			if (Minecraft.getInstance().screen instanceof ConductorScreen screen) screen.receive(message);
+		});
 		event.register(WorkCue.TYPE, (message, context) -> {
 			cue = message;
 			remaining = 40;
@@ -47,7 +53,9 @@ public final class FacilityControls {
 		if (work == null) return;
 		var minecraft = Minecraft.getInstance();
 		while (conductor.consumeClick()) {
-			if (minecraft.player != null && minecraft.screen == null) ClientPacketDistributor.sendToServer(ConductorPanel.Open.REQUEST);
+			if (minecraft.player == null || minecraft.screen != null) continue;
+			if (minecraft.player.isShiftKeyDown()) ClientPacketDistributor.sendToServer(ConductorPanel.Open.REQUEST);
+			else minecraft.setScreen(new ConductorScreen(minecraft.player, conductor));
 		}
 		if (minecraft.player == null || remaining <= 0) cue = null;
 		boolean pressed = false;

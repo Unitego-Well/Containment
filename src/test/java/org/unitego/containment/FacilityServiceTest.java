@@ -869,6 +869,18 @@ class FacilityServiceTest {
 	}
 
 	@Test
+	void cameraSelectionIsLimitedToUniqueCurrentSquadMembers() {
+		var staff = UUID.randomUUID();
+		var other = UUID.randomUUID();
+		var roster = List.of(staff, other);
+		assertTrue(ConductorPanel.validSelection(roster, List.of()));
+		assertTrue(ConductorPanel.validSelection(roster, List.of(other)));
+		assertFalse(ConductorPanel.validSelection(roster, List.of(staff, staff)));
+		assertFalse(ConductorPanel.validSelection(roster, List.of(UUID.randomUUID())));
+		assertFalse(ConductorPanel.validSelection(List.of(other), roster));
+	}
+
+	@Test
 	void onlyTheSupervisorCanCommandIdleEmployeesInRange() {
 		var employee = mock(Employee.class);
 		when(employee.level()).thenReturn(level);

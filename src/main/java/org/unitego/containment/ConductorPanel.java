@@ -2,8 +2,11 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -25,6 +28,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.containment.conductor.ConductorData.OrderType;
 import org.unitego.containment.conductor.ConductorOrders;
@@ -45,12 +49,25 @@ final class ConductorPanel {
 		@Override public Type<Open> type() { return TYPE; }
 	}
 
-	private enum Command { JOIN, RELEASE, MOVE, RETURN, STOP, ATTACK }
+	enum Command { JOIN, RELEASE, MOVE, RETURN, STOP, ATTACK }
+	record Control(UUID token, int action, UUID target, BlockPos destination, List<UUID> selection) implements CustomPacketPayload {
+		static final UUID EMPTY = new UUID(0, 0);
+		static final Type<Control> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Containment.ID, "squad"));
+		static final StreamCodec<RegistryFriendlyByteBuf, Control> CODEC = StreamCodec.composite(
+				UUIDUtil.STREAM_CODEC, Control::token, ByteBufCodecs.VAR_INT, Control::action, UUIDUtil.STREAM_CODEC, Control::target,
+				BlockPos.STREAM_CODEC, Control::destination, UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list(32)), Control::selection, Control::new);
+		@Override public Type<Control> type() { return TYPE; }
+	}
 	private record Session(UUID key, int opened, ResourceKey<Level> level, UUID target, BlockPos destination,
 	                       List<UUID> members, List<Command> actions) {}
 	private final Map<UUID, Session> sessions = new HashMap<>();
 
 	static void register(RegisterPayloadHandlersEvent event) {
+		event.registrar("1").playBidirectional(Control.TYPE, Control.CODEC, (command, context) -> {
+			if (context.player() instanceof ServerPlayer actor && eligible(actor)) {
+				WorkPrograms.current(actor.level().getServer()).conductor.control(actor, command);
+			}
+		});
 		event.registrar("1").playToServer(Open.TYPE, StreamCodec.unit(Open.REQUEST), (request, context) -> {
 			if (context.player() instanceof ServerPlayer actor && eligible(actor)) {
 				WorkPrograms.current(actor.level().getServer()).conductor.open(actor);
@@ -91,6 +108,37 @@ final class ConductorPanel {
 
 	void expire(int now) { sessions.values().removeIf(session -> now - session.opened >= 600); }
 
+	private static List<Mob> nearby(ServerPlayer actor, ConductorData data) {
+		return actor.level().getEntitiesOfClass(Mob.class, actor.getBoundingBox().inflate(64), mob -> member(actor, data, mob))
+				.stream().sorted(Comparator.comparing(Mob::getUUID)).limit(32).toList();
+	}
+
+	static boolean validSelection(List<UUID> roster, List<UUID> chosen) {
+		return chosen.size() <= 32 && chosen.stream().distinct().count() == chosen.size() && roster.containsAll(chosen);
+	}
+
+	private void control(ServerPlayer actor, Control input) {
+		var server = actor.level().getServer();
+		int now = server.getTickCount();
+		var previous = sessions.get(actor.getUUID());
+		if (previous != null && previous.opened == now) return;
+		if (input.action == -1 && previous != null && now - previous.opened < 5) return;
+		boolean accepted = input.action == -1;
+		if (!accepted && previous != null && previous.actions.isEmpty() && previous.key.equals(input.token)
+				&& previous.level == actor.level().dimension() && now - previous.opened < 600
+				&& input.action >= 0 && input.action < Command.values().length && validSelection(previous.members, input.selection)) {
+			sessions.remove(actor.getUUID());
+			var command = Command.values()[input.action];
+			var members = input.selection.isEmpty() ? previous.members : input.selection;
+			var session = new Session(input.token, now, previous.level, input.target, input.destination, members, List.of(command));
+			accepted = execute(actor, session, command);
+		}
+		var roster = nearby(actor, ConductorData.get(server)).stream().map(Mob::getUUID).toList();
+		var key = UUID.randomUUID();
+		sessions.put(actor.getUUID(), new Session(key, now, actor.level().dimension(), null, null, roster, List.of()));
+		PacketDistributor.sendToPlayer(actor, new Control(key, accepted ? -1 : -2, Control.EMPTY, BlockPos.ZERO, roster));
+	}
+
 	void open(ServerPlayer actor) {
 		var level = actor.level();
 		int now = level.getServer().getTickCount();
@@ -101,8 +149,7 @@ final class ConductorPanel {
 		var target = sight(actor, hit.getLocation());
 		var destination = hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK
 				? block.getBlockPos().relative(block.getDirection()) : null;
-		var members = level.getEntitiesOfClass(Mob.class, actor.getBoundingBox().inflate(64), mob -> member(actor, data, mob))
-				.stream().sorted(Comparator.comparing(Mob::getUUID)).limit(32).toList();
+		var members = nearby(actor, data);
 		var buttons = new ArrayList<ActionButton>();
 		var actions = new ArrayList<Command>();
 		var key = UUID.randomUUID();
@@ -159,7 +206,11 @@ final class ConductorPanel {
 		int choice = input.getIntOr("choice", -1);
 		if (level.dimension() != session.level || level.getServer().getTickCount() - session.opened >= 600
 				|| choice < 0 || choice >= session.actions.size()) return false;
-		var action = session.actions.get(choice);
+		return execute(actor, session, session.actions.get(choice));
+	}
+
+	private boolean execute(ServerPlayer actor, Session session, Command action) {
+		var level = actor.level();
 		var data = ConductorData.get(level.getServer());
 		Mob target = session.target != null && level.getEntity(session.target) instanceof Mob mob ? mob : null;
 		if (action == Command.JOIN || action == Command.RELEASE || action == Command.ATTACK) {

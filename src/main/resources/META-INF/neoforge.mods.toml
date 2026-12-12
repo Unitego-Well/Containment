@@ -6,6 +6,9 @@ version="${version}"
 displayName="${displayName}"
 authors="Unitego"
 
+[[mixins]]
+config="containment.mixins.json"
+
 [[dependencies.${modId}]]
 modId="minecraft"
 type="required"
