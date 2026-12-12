@@ -17,7 +17,9 @@ public final class EmployeeRenderer extends MobRenderer<Employee, VillagerRender
 
 	@SubscribeEvent
 	public static void register(EntityRenderersEvent.RegisterRenderers event) {
-		if (Containment.STANDALONE) event.registerEntityRenderer(Employees.TYPE.get(), EmployeeRenderer::new);
+		if (!Containment.STANDALONE) return;
+		event.registerEntityRenderer(Employees.TYPE.get(), EmployeeRenderer::new);
+		event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
 	}
 
 	private EmployeeRenderer(EntityRendererProvider.Context context) {

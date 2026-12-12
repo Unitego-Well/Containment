@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
 import org.unitego.seedoflight.api.containment.WorkProgram;
@@ -177,6 +178,12 @@ final class StationDialogs {
 					var stages = FacilityLedger.get(actor.level().getServer()).archives(actor.getUUID(), core.facility());
 					line(text("history", stages.size()));
 					for (var stage : stages.stream().sorted().toList()) line(Component.literal(stage.toString()));
+					for (var mode : List.of(Mode.MEMORY, Mode.TRACE, Mode.MIRROR)) {
+						if (mode == Mode.MEMORY && stages.isEmpty() || !ChallengeSettings.get(actor.level().getServer(), mode).enabled()) continue;
+						var station = position;
+						choices.add(new Choice(Component.translatable(mode.id.toLanguageKey("challenge")), (player, api, node, input) ->
+								report(player, Challenges.archive(player, station, node.facility(), mode))));
+					}
 				}
 				case TERMINAL -> {
 					if (core.claim() != null) terminal(actor, core, service, state, species);

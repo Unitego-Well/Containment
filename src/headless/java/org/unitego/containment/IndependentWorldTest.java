@@ -25,6 +25,7 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import org.junit.jupiter.api.Tag;
@@ -39,6 +40,7 @@ import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
@@ -64,6 +66,7 @@ class IndependentWorldTest {
 		UUID facility;
 		UUID subject;
 		UUID remains;
+		UUID archive;
 		try (var server = HeadlessTestServer.start(directory)) {
 			var service = verifyProviders(server);
 			checkGifts(server);
@@ -93,6 +96,7 @@ class IndependentWorldTest {
 			checkGate(level, false);
 			FacilityBlocks.BLAST.get().setOpen(player, level, level.getBlockState(GATE), GATE, true);
 			checkGate(level, true);
+			archive = startArchive(server, player, facility);
 			server.tick(5);
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
@@ -106,6 +110,10 @@ class IndependentWorldTest {
 			assertTrue(progress.active());
 			assertEquals(30, progress.target());
 			checkGate(server.overworld(), true);
+			var restoredRun = Challenges.get(server).run(archive);
+			assertNotNull(restoredRun);
+			assertEquals(Mode.TRACE, restoredRun.mode());
+			assertEquals(facility, restoredRun.facility());
 			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
 			assertEquals(0.5D, restored.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
@@ -115,6 +123,28 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static UUID startArchive(HeadlessTestServer server, ServerPlayer player, UUID facility) {
+		var level = server.overworld();
+		var station = CORE.south(4);
+		place(player, station, FacilityBlocks.ARCHIVE.get());
+		var route = ChallengeRoute.create(level.dimension(), station, Direction.NORTH, Mode.TRACE);
+		server.loadTickingChunk(route.end());
+		var trace = new ItemStack(FacilityBlocks.TRACE.get(), 2);
+		player.setItemInHand(InteractionHand.MAIN_HAND, trace);
+		assertFalse(Challenges.archive(player, station, facility, Mode.MEMORY));
+		assertFalse(Challenges.archive(player, station, facility, Mode.ORDEAL));
+		assertFalse(Challenges.archive(player, station, UUID.randomUUID(), Mode.TRACE));
+		assertEquals(2, trace.getCount());
+		level.setBlockAndUpdate(route.start().pos().below(), Blocks.STONE.defaultBlockState());
+		assertTrue(Challenges.archive(player, station, facility, Mode.TRACE));
+		assertEquals(1, trace.getCount());
+		assertFalse(Challenges.archive(player, station, facility, Mode.TRACE));
+		assertEquals(1, trace.getCount());
+		var mobs = level.getEntitiesOfClass(Sweeper.class, new AABB(station).inflate(10));
+		assertFalse(mobs.isEmpty());
+		return mobs.getFirst().challenge();
 	}
 
 	private static void checkQueen(HeadlessTestServer server) {

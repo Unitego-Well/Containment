@@ -23,6 +23,9 @@ public final class Containment {
 			bus.addListener(ConductorPanel::register);
 			NeoForge.EVENT_BUS.addListener(ConductorPanel::click);
 			Employees.init(bus);
+			Sweeper.init(bus);
+			NeoForge.EVENT_BUS.addListener(Challenges::tick);
+			NeoForge.EVENT_BUS.addListener(Sweeper::drops);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::teleport);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::travel);
 			NeoForge.EVENT_BUS.addListener(SpecimenIntake::drops);
@@ -47,6 +50,7 @@ public final class Containment {
 		if (STANDALONE) {
 			event.addRetainedListener(ToolPrograms.KEY, new ToolPrograms(items));
 			event.addRetainedListener(FacilitySettings.KEY, new FacilitySettings());
+			event.addRetainedListener(ChallengeSettings.KEY, new ChallengeSettings());
 		}
 	}
 

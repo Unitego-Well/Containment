@@ -253,6 +253,7 @@ final class StationNode extends BlockEntity {
 		}
 		var ledger = FacilityLedger.get(server);
 		if (!ledger.active(owner, facility)) return;
+		Challenges.ordeal(world, this, ledger);
 		var programs = WorkPrograms.current(server);
 		var program = programs.get(claim.species);
 		if (program == null || program.risk().counter() == 0 || !(world.getEntity(claim.entity) instanceof LivingEntity subject)

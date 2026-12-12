@@ -48,7 +48,10 @@ final class FacilityLedger extends SavedData {
 				Codec.unboundedMap(Identifier.CODEC, Research.CODEC).fieldOf("research").forGetter(account -> account.research),
 				Codec.LONG.optionalFieldOf("next_meltdown", 0L).forGetter(account -> account.nextMeltdown),
 				Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG).optionalFieldOf("meltdowns", Map.of()).forGetter(account -> account.meltdowns),
-				Intake.CODEC.optionalFieldOf("intake").forGetter(account -> Optional.of(account.intake))
+				Intake.CODEC.optionalFieldOf("intake").forGetter(account -> Optional.of(account.intake)),
+				Codec.LONG.optionalFieldOf("shift_revision", 0L).forGetter(account -> account.shiftRevision),
+				Codec.intRange(0, Integer.MAX_VALUE).optionalFieldOf("meltdown_level", 0).forGetter(account -> account.meltdownLevel),
+				Codec.BOOL.optionalFieldOf("ordeal_triggered", false).forGetter(account -> account.ordealTriggered)
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -57,12 +60,14 @@ final class FacilityLedger extends SavedData {
 		long pending;
 		long settled;
 		long shiftRevision;
+		int meltdownLevel;
+		boolean ordealTriggered;
 		long nextMeltdown;
 		final Map<UUID, Long> meltdowns;
 		final Intake intake;
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
-		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake) {
+		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake, long revision, int meltdownLevel, boolean triggered) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -72,6 +77,9 @@ final class FacilityLedger extends SavedData {
 			this.settled = settled;
 			this.research = new HashMap<>(research);
 			this.nextMeltdown = nextMeltdown;
+			this.shiftRevision = revision;
+			this.meltdownLevel = meltdownLevel;
+			this.ordealTriggered = triggered;
 			this.meltdowns = new HashMap<>(meltdowns);
 			this.intake = intake.orElseGet(Intake::new);
 		}
@@ -116,14 +124,15 @@ final class FacilityLedger extends SavedData {
 			if (target > 0 && deadline > 0) specimen.read("unit_id", UUIDUtil.CODEC).ifPresent(unit -> deadlines.put(unit, deadline));
 		}
 		var intake = Intake.readLegacy(source);
-		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0), deadlines, Optional.of(intake)));
+		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0),
+				deadlines, Optional.of(intake), 0, Math.max(0, source.getIntOr("meltdown_level", 0)), source.getBooleanOr("ordeal_triggered", false)));
 		setDirty();
 		return true;
 	}
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty()));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false));
 		setDirty();
 		return id;
 	}
@@ -186,6 +195,8 @@ final class FacilityLedger extends SavedData {
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
 		account.target = target;
 		account.shiftRevision++;
+		account.meltdownLevel = 0;
+		account.ordealTriggered = false;
 		account.nextMeltdown = now + rules.meltdownInterval();
 		account.meltdowns.clear();
 		setDirty();
@@ -198,6 +209,18 @@ final class FacilityLedger extends SavedData {
 	}
 
 	long shiftRevision(UUID id) { return accounts.get(id).shiftRevision; }
+
+	boolean eligible(UUID owner, UUID id, int threshold) {
+		var account = owned(owner, id);
+		return account != null && account.target > 0 && !account.ordealTriggered && account.meltdownLevel >= threshold;
+	}
+
+	boolean markOrdeal(UUID owner, UUID id, long revision, int threshold) {
+		if (!eligible(owner, id, threshold) || shiftRevision(id) != revision) return false;
+		accounts.get(id).ordealTriggered = true;
+		setDirty();
+		return true;
+	}
 
 	long deadline(UUID id, UUID unit) {
 		var account = accounts.get(id);
@@ -213,6 +236,7 @@ final class FacilityLedger extends SavedData {
 		if (account == null || account.target == 0 || account.nextMeltdown > now || account.meltdowns.containsKey(unit)) return false;
 		account.nextMeltdown = now + rules.meltdownInterval();
 		account.meltdowns.put(unit, now + rules.meltdownDuration());
+		if (account.meltdownLevel < Integer.MAX_VALUE) account.meltdownLevel++;
 		setDirty();
 		return true;
 	}

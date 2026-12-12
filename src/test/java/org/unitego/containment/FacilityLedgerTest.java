@@ -1,12 +1,15 @@
 package org.unitego.containment;
 
 import com.mojang.serialization.JsonOps;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
@@ -33,6 +36,37 @@ class FacilityLedgerTest {
 	private final UUID unit = UUID.randomUUID();
 	private final WorkQueue queue = new WorkQueue();
 	private final RandomSource random = RandomSource.create(7);
+
+	@Test void ordealIsBoundToOneShiftAndRemainsConsumedAcrossRestart() {
+		assertTrue(ledger.begin(owner, facility, 100));
+		long revision = ledger.shiftRevision(facility);
+		assertTrue(ledger.schedule(facility, unit, 2400));
+		assertFalse(ledger.eligible(owner, facility, 2));
+		assertFalse(ledger.markOrdeal(UUID.randomUUID(), facility, revision, 1));
+		assertTrue(ledger.markOrdeal(owner, facility, revision, 1));
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow()).getOrThrow();
+		assertEquals(revision, restored.shiftRevision(facility));
+		assertFalse(restored.eligible(owner, facility, 1));
+		assertTrue(restored.terminate(owner, facility, 0));
+		assertTrue(restored.begin(owner, facility, 100));
+		assertFalse(restored.eligible(owner, facility, 1));
+		assertTrue(restored.schedule(facility, unit, 2400));
+		assertFalse(restored.markOrdeal(owner, facility, revision, 1));
+		assertTrue(restored.eligible(owner, facility, 1));
+	}
+
+	@Test void archiveRoutesRejectUnavailableIntermediateBlocksAndPersistTheRuleSnapshot() {
+		var route = ChallengeRoute.create(Level.OVERWORLD, BlockPos.ZERO, Direction.EAST, Mode.TRACE);
+		assertEquals(new BlockPos(2, 0, 0), route.start().pos());
+		assertEquals(new BlockPos(12, 0, 4), route.via());
+		assertEquals(new BlockPos(24, 0, 4), route.end());
+		assertFalse(route.available(pos -> pos.getX() != 17));
+		var run = new Challenges.Run(owner, facility, 0, Mode.TRACE, route, Mode.TRACE.defaults, 1200, 100, 2);
+		assertEquals(run, Challenges.Run.CODEC.parse(NbtOps.INSTANCE, Challenges.Run.CODEC.encodeStart(NbtOps.INSTANCE, run).getOrThrow()).getOrThrow());
+		assertEquals(18, run.remaining());
+		assertTrue(run.active(ledger, 1199));
+		assertFalse(run.active(ledger, 1200));
+	}
 
 	private WorkQueue.Session session(UUID worker, UUID target) {
 		return new WorkQueue.Session(owner, worker, Level.OVERWORLD, new Assignment(facility, target, 1, SPECIES, TYPE),
