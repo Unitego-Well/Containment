@@ -3,6 +3,7 @@ package org.unitego.containment;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -85,6 +86,34 @@ final class FacilityLedger extends SavedData {
 
 	static FacilityLedger get(MinecraftServer server) {
 		return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+	}
+	boolean importAccount(UUID id, UUID supervisor, CompoundTag source, ToolPrograms tools) {
+		if (accounts.containsKey(id)) return owned(supervisor, id) != null;
+		if (source.read("supervisor", UUIDUtil.CODEC).filter(supervisor::equals).isEmpty()) return false;
+		long target = source.getBooleanOr("shift_active", false) ? source.getLongOr("energy_target", -1) : 0;
+		long pending = source.getLongOr("pending_shift_energy", -1);
+		long settled = source.getLongOr("settled_energy", -1);
+		var research = source.read("research", Codec.unboundedMap(Identifier.CODEC, Research.CODEC)).orElse(null);
+		if (research == null || target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled
+				|| target == 0 && (pending != 0 || source.getBooleanOr("shift_active", false))) return false;
+		var entries = new HashMap<>(research);
+		entries.replaceAll((species, entry) -> {
+			var tool = tools.get(species);
+			if (tool == null) return entry;
+			int used = (int) Math.min(2, entry.points);
+			for (var stage : tool.stages()) if (entry.stages.contains(stage.id())) used += (int) Math.min(2 - used, stage.points());
+			return new Research(entry.points, entry.stages, entry.blueprints, used);
+		});
+		var deadlines = new HashMap<UUID, Long>();
+		var specimens = source.getCompoundOrEmpty("specimens");
+		for (var key : specimens.keySet()) {
+			var specimen = specimens.getCompoundOrEmpty(key);
+			long deadline = specimen.getLongOr("meltdown_expire_game_time", 0);
+			if (target > 0 && deadline > 0) specimen.read("unit_id", UUIDUtil.CODEC).ifPresent(unit -> deadlines.put(unit, deadline));
+		}
+		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0), deadlines));
+		setDirty();
+		return true;
 	}
 
 	UUID create(UUID supervisor) {

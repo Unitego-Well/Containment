@@ -2,8 +2,10 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -580,6 +582,79 @@ class FacilityServiceTest {
 			advance(1);
 			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void legacyImportChecksPositionAndOwnerAndNeverRecreditsAnExistingLedger() {
+			var account = UUID.randomUUID();
+			var unit = UUID.randomUUID();
+			var specimenId = UUID.randomUUID();
+			var position = GlobalPos.of(Level.OVERWORLD, core.getBlockPos());
+			var old = new CompoundTag();
+			var units = new CompoundTag();
+			var entry = new CompoundTag();
+			entry.store("position", GlobalPos.CODEC, position);
+			entry.store("facility", UUIDUtil.CODEC, account);
+			entry.putLong("suppressor_cooldown", 521);
+			units.put(unit.toString(), entry);
+			old.put("units", units);
+			var facilities = new CompoundTag();
+			var legacy = new CompoundTag();
+			legacy.store("supervisor", UUIDUtil.CODEC, worker);
+			legacy.putBoolean("shift_active", true);
+			legacy.putLong("energy_target", 10);
+			legacy.putLong("pending_shift_energy", 12);
+			legacy.putLong("settled_energy", 21);
+			var research = new CompoundTag();
+			var progress = new CompoundTag();
+			progress.putLong("points", 7);
+			progress.store("archive_stages", Identifier.CODEC.listOf(), List.of(STAGE));
+			progress.store("blueprints", Identifier.CODEC.listOf(), List.of(RULE));
+			research.put(COW.toString(), progress);
+			legacy.put("research", research);
+			var specimens = new CompoundTag();
+			var subject = new CompoundTag();
+			subject.putString("state", "CONTAINED");
+			subject.store("unit", GlobalPos.CODEC, position);
+			subject.store("unit_id", UUIDUtil.CODEC, unit);
+			subject.store("entity", UUIDUtil.CODEC, specimen.getUUID());
+			subject.store("definition", Identifier.CODEC, COW);
+			subject.putLong("claim_version", 17);
+			subject.putInt("qliphoth", 2);
+			subject.putLong("meltdown_expire_game_time", 1200);
+			specimens.put(specimenId.toString(), subject);
+			legacy.put("specimens", specimens);
+			facilities.put(account.toString(), legacy);
+			old.put("facilities", facilities);
+			var original = old.copy();
+			var reader = new LegacyFacilities(old);
+			var storage = level.getDataStorage();
+			doReturn(reader).when(storage).get(any());
+			var coreTag = new CompoundTag();
+			coreTag.store("facility_id", UUIDUtil.CODEC, account);
+			coreTag.store("unit_id", UUIDUtil.CODEC, unit);
+			coreTag.store("specimen_id", UUIDUtil.CODEC, specimenId);
+			var wrong = GlobalPos.of(Level.NETHER, core.getBlockPos());
+			assertTrue(reader.core(server, account, unit, wrong, specimenId).isEmpty());
+			assertTrue(reader.station(UUID.randomUUID(), unit, position, true).isEmpty());
+			assertTrue(service.progress(player, account, COW).isEmpty());
+			core.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, coreTag));
+			core.onLoad();
+			assertEquals(17, core.version());
+			assertEquals(2, core.counter());
+			assertEquals(specimen.getUUID(), core.claim().entity());
+			assertEquals(1200, FacilityLedger.get(server).deadline(account, unit));
+			assertEquals(7, service.progress(player, account, COW).orElseThrow().researchPoints());
+			assertTrue(service.progress(player, account, COW).orElseThrow().unlockedStages().contains(STAGE));
+			assertTrue(service.available(player, account, COW).containsKey(RULE));
+			assertEquals(core.link(), reader.station(worker, account, position, false).orElseThrow());
+			assertEquals(core.link(), reader.station(worker, unit, position, true).orElseThrow());
+			assertTrue(service.settleShift(player, account));
+			assertTrue(reader.core(server, account, unit, position, specimenId).isPresent());
+			assertEquals(33, service.progress(player, account, COW).orElseThrow().settledEnergy());
+			assertFalse(service.settleShift(player, account));
+			assertEquals(original, old);
+			assertFalse(reader.isDirty());
 		}
 
 		@Test

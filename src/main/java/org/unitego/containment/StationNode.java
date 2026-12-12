@@ -22,6 +22,7 @@ import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
+import java.util.List;
 import java.util.UUID;
 
 final class StationNode extends BlockEntity {
@@ -59,6 +60,10 @@ final class StationNode extends BlockEntity {
 	private int counter = -1;
 	private long suppressionUntil;
 	private boolean alarm;
+	private UUID legacyFacility;
+	private UUID legacySpecimen;
+	private UUID legacyBinding;
+	private List<BlockPos> legacyDoors = List.of();
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -68,6 +73,34 @@ final class StationNode extends BlockEntity {
 	void initialize(ServerPlayer player) {
 		owner = player.getUUID();
 		setChanged();
+	}
+
+	@Override public void onLoad() {
+		super.onLoad();
+		if (!(level instanceof ServerLevel world) || legacyFacility == null && legacyBinding == null) return;
+		var source = LegacyFacilities.read(world.getServer());
+		if (source == null) return;
+		var position = GlobalPos.of(world.dimension(), worldPosition);
+		if (kind() == StationBlock.Kind.CORE && legacyFacility != null) {
+			var previous = source.core(world.getServer(), legacyFacility, unit, position, legacySpecimen).orElse(null);
+			if (previous == null) return;
+			facility = legacyFacility;
+			owner = previous.owner();
+			claim = previous.claim();
+			counter = previous.counter();
+			version = previous.revision();
+			suppressionUntil = previous.cooldown();
+			legacyFacility = null;
+			legacySpecimen = null;
+			legacyDoors = List.of();
+			setChanged();
+		} else if (legacyBinding != null && owner != null) {
+			source.station(owner, legacyBinding, position, kind() == StationBlock.Kind.TERMINAL).ifPresent(link -> {
+				destination = link;
+				legacyBinding = null;
+				setChanged();
+			});
+		}
 	}
 
 	StationBlock.Kind kind() { return ((StationBlock) getBlockState().getBlock()).kind; }
@@ -120,6 +153,7 @@ final class StationNode extends BlockEntity {
 			facility = source.facility;
 		} else {
 			destination = selected;
+			legacyBinding = null;
 		}
 		version++;
 		setChanged();
@@ -201,6 +235,9 @@ final class StationNode extends BlockEntity {
 	void tickCore() {
 		if (claim == null || facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var server = world.getServer();
+		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:core")) {
+			living.getPersistentData().store("containment:core", Link.CODEC, link());
+		}
 		var ledger = FacilityLedger.get(server);
 		if (!ledger.active(owner, facility)) return;
 		var programs = WorkPrograms.current(server);
@@ -230,6 +267,14 @@ final class StationNode extends BlockEntity {
 	@Override
 	protected void saveAdditional(ValueOutput output) {
 		super.saveAdditional(output);
+		if (legacyFacility != null) {
+			output.store("facility_id", UUIDUtil.CODEC, legacyFacility);
+			output.store("unit_id", UUIDUtil.CODEC, unit);
+			output.storeNullable("specimen_id", UUIDUtil.CODEC, legacySpecimen);
+			output.store("doors", BlockPos.CODEC.listOf(), legacyDoors);
+			return;
+		}
+		output.storeNullable("binding", UUIDUtil.CODEC, legacyBinding);
 		output.storeNullable("supervisor", UUIDUtil.CODEC, owner);
 		output.store("unit", UUIDUtil.CODEC, unit);
 		output.storeNullable("account", UUIDUtil.CODEC, facility);
@@ -244,10 +289,14 @@ final class StationNode extends BlockEntity {
 	@Override
 	protected void loadAdditional(ValueInput input) {
 		super.loadAdditional(input);
-		owner = input.read("supervisor", UUIDUtil.CODEC).orElse(null);
-		unit = input.read("unit", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
+		owner = input.read("supervisor", UUIDUtil.CODEC).or(() -> input.read("owner", UUIDUtil.CODEC)).orElse(null);
+		unit = input.read("unit", UUIDUtil.CODEC).or(() -> input.read("unit_id", UUIDUtil.CODEC)).orElseGet(UUID::randomUUID);
 		facility = input.read("account", UUIDUtil.CODEC).orElse(null);
 		destination = input.read("destination", Link.CODEC).orElse(null);
+		legacyFacility = facility == null ? input.read("facility_id", UUIDUtil.CODEC).orElse(null) : null;
+		legacySpecimen = input.read("specimen_id", UUIDUtil.CODEC).orElse(null);
+		legacyDoors = input.read("doors", BlockPos.CODEC.listOf()).orElse(List.of());
+		legacyBinding = destination == null ? input.read("binding", UUIDUtil.CODEC).orElse(null) : null;
 		claim = input.read("specimen", Claim.CODEC).orElse(null);
 		counter = input.getIntOr("counter", -1);
 		suppressionUntil = input.getLongOr("suppression_until", 0);

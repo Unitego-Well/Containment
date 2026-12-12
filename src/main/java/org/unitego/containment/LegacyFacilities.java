@@ -1,0 +1,79 @@
+package org.unitego.containment;
+
+import com.mojang.serialization.Codec;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+final class LegacyFacilities extends SavedData {
+	private static final Codec<Map<UUID, CompoundTag>> ENTRIES = Codec.unboundedMap(UUIDUtil.STRING_CODEC, CompoundTag.CODEC);
+	private static final SavedDataType<LegacyFacilities> TYPE = new SavedDataType<>(
+			Identifier.parse("lobecorp:containment_facilities"), () -> new LegacyFacilities(new CompoundTag()),
+			CompoundTag.CODEC.xmap(LegacyFacilities::new, data -> data.source));
+	private final CompoundTag source;
+	private final Map<UUID, CompoundTag> facilities;
+	private final Map<UUID, CompoundTag> units;
+
+	LegacyFacilities(CompoundTag source) {
+		this.source = source;
+		facilities = source.read("facilities", ENTRIES).orElse(Map.of());
+		units = source.read("units", ENTRIES).orElse(Map.of());
+	}
+
+	static LegacyFacilities read(MinecraftServer server) {
+		return server.overworld().getDataStorage().get(TYPE);
+	}
+
+	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown) {}
+
+	Optional<Core> core(MinecraftServer server, UUID facility, UUID id, GlobalPos position, UUID specimenId) {
+		var unit = units.get(id);
+		var account = facilities.get(facility);
+		if (unit == null || account == null || unit.read("position", GlobalPos.CODEC).filter(position::equals).isEmpty()
+				|| unit.read("facility", UUIDUtil.CODEC).filter(facility::equals).isEmpty()) return Optional.empty();
+		var owner = account.read("supervisor", UUIDUtil.CODEC).orElse(null);
+		if (owner == null) return Optional.empty();
+		long cooldown = unit.getLongOr("suppressor_cooldown", 0);
+		StationNode.Claim claim = null;
+		long version = 0;
+		int counter = -1;
+		if (specimenId != null) {
+			var subject = account.getCompoundOrEmpty("specimens").getCompoundOrEmpty(specimenId.toString());
+			if (!"CONTAINED".equals(subject.getStringOr("state", ""))
+					|| subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
+					|| !subject.read("unit_id", UUIDUtil.CODEC).orElse(id).equals(id)) return Optional.empty();
+			var entity = subject.read("entity", UUIDUtil.CODEC).orElse(null);
+			var species = subject.read("definition", Identifier.CODEC).orElse(null);
+			version = subject.getLongOr("claim_version", -1);
+			counter = subject.getIntOr("qliphoth", -1);
+			if (entity == null || species == null || version < 0 || version == Long.MAX_VALUE || counter < 0) return Optional.empty();
+			claim = new StationNode.Claim(entity, species);
+		}
+		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server))
+				? Optional.of(new Core(owner, claim, version, counter, cooldown)) : Optional.empty();
+	}
+
+	Optional<StationNode.Link> station(UUID owner, UUID binding, GlobalPos station, boolean terminal) {
+		StationNode.Link found = null;
+		for (var entry : units.entrySet()) {
+			if (terminal && !entry.getKey().equals(binding)) continue;
+			var account = entry.getValue().read("facility", UUIDUtil.CODEC).orElse(null);
+			if (account == null || !terminal && !account.equals(binding)) continue;
+			var facility = facilities.get(account);
+			if (facility == null || facility.read("supervisor", UUIDUtil.CODEC).filter(owner::equals).isEmpty()) continue;
+			var pos = entry.getValue().read("position", GlobalPos.CODEC).orElse(null);
+			if (pos == null || pos.dimension() != station.dimension() || pos.pos().distSqr(station.pos()) > 32 * 32) continue;
+			if (found != null) return Optional.empty();
+			found = new StationNode.Link(pos, entry.getKey());
+		}
+		return Optional.ofNullable(found);
+	}
+}
