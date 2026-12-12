@@ -11,6 +11,7 @@ import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
@@ -19,6 +20,7 @@ import org.unitego.seedoflight.api.containment.ResearchBlueprint;
 import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
+import org.unitego.seedoflight.api.containment.WorkModifiersEvent;
 import org.unitego.seedoflight.api.containment.WorkProgram;
 
 import java.util.Collections;
@@ -167,13 +169,18 @@ final class StandaloneFacilities implements FacilityService {
 			}
 			var assignment = session.assignment;
 			try {
-				double speed = attribute(worker, CombatAttributes.WORK_SPEED);
+				if (session.refreshModifiers()) {
+					var modifiers = NeoForge.EVENT_BUS.post(new WorkModifiersEvent(worker, assignment));
+					if (!queue.current(session)) continue;
+					session.adjust(modifiers.speed(), modifiers.success());
+				}
+				double speed = attribute(worker, CombatAttributes.WORK_SPEED) + session.speedBonus();
 				var status = session.site instanceof StationWork station
 						? station.validate(worker, assignment.unit(), assignment.claimVersion(), session.finishing(speed))
 						: Objects.requireNonNull(session.site.validate(worker, assignment.unit(), assignment.claimVersion()));
 				if (status == SiteStatus.ACTIVE && session.site instanceof StationWork) ledger.clearDeadline(assignment.facility(), assignment.unit());
 				boolean completed = queue.tick(ledger, session, status, speed,
-						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom(), worker);
+						attribute(worker, CombatAttributes.WORK_SUCCESS) + session.successBonus(), worker.getRandom(), worker);
 				if (session.site instanceof StationWork && worker instanceof ServerPlayer player) {
 					if (!queue.current(session)) StationDialogs.notify(player, completed ? "success" : status == SiteStatus.LEFT ? "left" : "stopped");
 					else if (server.getTickCount() % 20 == 0) {

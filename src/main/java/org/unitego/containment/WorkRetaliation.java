@@ -6,6 +6,8 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.ResourceDamageEvent;
+import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.WorkContext;
 import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
@@ -50,8 +52,11 @@ final class WorkRetaliation {
 		long now = worker.level().getGameTime();
 		float limit = (float) worker.getAttributeValue(maximum);
 		float recovered = Math.max(0, now - data.getLongOr(key + "_tick", now)) / 20F;
-		float balance = Math.min(limit, data.getFloatOr(key, limit) + recovered) - cost;
-		data.putFloat(key, Math.max(0, balance));
+		float current = Math.clamp(data.getFloatOr(key, limit) + recovered, 0, limit);
+		var resource = maximum == CombatAttributes.MAX_RATIONALITY ? Resource.SPIRIT : Resource.SOUL;
+		var event = NeoForge.EVENT_BUS.post(new ResourceDamageEvent(worker, resource, current, cost));
+		float balance = current - event.damage();
+		data.putFloat(key, Math.clamp(balance, 0, limit));
 		data.putLong(key + "_tick", now);
 		return Math.max(0, -balance);
 	}

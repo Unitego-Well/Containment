@@ -34,6 +34,9 @@ final class WorkQueue {
 		private int positive;
 		private boolean paused;
 		private boolean retired;
+		private int modifierAge;
+		private double speedBonus;
+		private double successBonus;
 
 		Session(UUID supervisor, UUID worker, ResourceKey<Level> dimension, Assignment assignment, WorkProgram program, Site site) {
 			this.supervisor = supervisor;
@@ -47,6 +50,13 @@ final class WorkQueue {
 		int positive() { return positive; }
 		int negative() { return processed - positive; }
 		boolean retired() { return retired; }
+		boolean refreshModifiers() { return modifierAge++ % 10 == 0; }
+		double speedBonus() { return speedBonus; }
+		double successBonus() { return successBonus; }
+		void adjust(double speed, double success) {
+			speedBonus = speed;
+			successBonus = success;
+		}
 		boolean finishing(double speed) { return clock.finishing(duration(speed)); }
 
 		private static int duration(double speed) {
