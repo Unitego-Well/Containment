@@ -170,6 +170,8 @@ final class StationDialogs {
 							report(player, node.release(player, api))));
 				}
 				case CONSOLE -> {
+					var incidents = FacilityLedger.get(actor.level().getServer()).incidents(core.facility());
+					if (incidents != null && incidents.remaining() > 0) line(text("birds", incidents.remaining()));
 					console(state);
 					var station = position;
 					choices.add(new Choice(text("hire", FacilitySettings.get(actor.level().getServer()).hireEmeralds()),

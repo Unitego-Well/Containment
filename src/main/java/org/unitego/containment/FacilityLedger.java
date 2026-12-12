@@ -51,7 +51,8 @@ final class FacilityLedger extends SavedData {
 				Intake.CODEC.optionalFieldOf("intake").forGetter(account -> Optional.of(account.intake)),
 				Codec.LONG.optionalFieldOf("shift_revision", 0L).forGetter(account -> account.shiftRevision),
 				Codec.intRange(0, Integer.MAX_VALUE).optionalFieldOf("meltdown_level", 0).forGetter(account -> account.meltdownLevel),
-				Codec.BOOL.optionalFieldOf("ordeal_triggered", false).forGetter(account -> account.ordealTriggered)
+				Codec.BOOL.optionalFieldOf("ordeal_triggered", false).forGetter(account -> account.ordealTriggered),
+				IncidentBook.CODEC.optionalFieldOf("incidents").forGetter(account -> Optional.of(account.incidents))
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -62,12 +63,14 @@ final class FacilityLedger extends SavedData {
 		long shiftRevision;
 		int meltdownLevel;
 		boolean ordealTriggered;
+		final IncidentBook incidents;
 		long nextMeltdown;
 		final Map<UUID, Long> meltdowns;
 		final Intake intake;
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
-		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake, long revision, int meltdownLevel, boolean triggered) {
+		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake, long revision, int meltdownLevel, boolean triggered,
+		        Optional<IncidentBook> incidents) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -80,6 +83,7 @@ final class FacilityLedger extends SavedData {
 			this.shiftRevision = revision;
 			this.meltdownLevel = meltdownLevel;
 			this.ordealTriggered = triggered;
+			this.incidents = incidents.orElseGet(IncidentBook::new);
 			this.meltdowns = new HashMap<>(meltdowns);
 			this.intake = intake.orElseGet(Intake::new);
 		}
@@ -125,14 +129,15 @@ final class FacilityLedger extends SavedData {
 		}
 		var intake = Intake.readLegacy(source);
 		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0),
-				deadlines, Optional.of(intake), 0, Math.max(0, source.getIntOr("meltdown_level", 0)), source.getBooleanOr("ordeal_triggered", false)));
+				deadlines, Optional.of(intake), 0, Math.max(0, source.getIntOr("meltdown_level", 0)), source.getBooleanOr("ordeal_triggered", false),
+				Optional.of(IncidentBook.legacy(source))));
 		setDirty();
 		return true;
 	}
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false, Optional.empty()));
 		setDirty();
 		return id;
 	}
@@ -209,6 +214,28 @@ final class FacilityLedger extends SavedData {
 	}
 
 	long shiftRevision(UUID id) { return accounts.get(id).shiftRevision; }
+	IncidentBook incidents(UUID id) {
+		var account = accounts.get(id);
+		return account == null ? null : account.incidents;
+	}
+
+	void suppress(UUID facility, UUID entity, int reward) {
+		var account = accounts.get(facility);
+		if (account == null) return;
+		if (account.incidents.suppress(entity)) {
+			var previous = account.research(IncidentBook.APOCALYPSE);
+			long points = Math.min(Long.MAX_VALUE - reward, previous.points) + reward;
+			account.research.put(IncidentBook.APOCALYPSE, new Research(points, previous.stages, previous.blueprints, previous.observations));
+		}
+		setDirty();
+	}
+
+	void meltdown(UUID id, UUID unit, int penalty) {
+		var account = accounts.get(id);
+		if (account == null || account.meltdowns.remove(unit) == null) return;
+		account.pending = Math.max(0, account.pending - penalty);
+		setDirty();
+	}
 
 	boolean eligible(UUID owner, UUID id, int threshold) {
 		var account = owned(owner, id);
@@ -299,6 +326,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || penalty < 0) return false;
 		account.settled -= Math.min(penalty, account.settled);
+		account.incidents.cancel();
 		account.meltdowns.clear();
 		account.pending = 0;
 		account.target = 0;

@@ -87,7 +87,10 @@ class IndependentWorldTest {
 			assertTrue(core.accessible(player));
 			core.ensureFacility(player, service);
 			facility = core.facility();
-			if (ModList.get().isLoaded("ego_abnormalities")) checkWild(server, player, facility);
+			if (ModList.get().isLoaded("ego_abnormalities")) {
+				checkWild(server, player, facility);
+				checkDoctor(level, core, player, service);
+			}
 			assertFalse(service.beginShift(server.createPlayer("Visitor"), facility, 30));
 			assertTrue(service.beginShift(player, facility, 30));
 			var programs = WorkPrograms.current(server);
@@ -126,6 +129,29 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static void checkDoctor(ServerLevel level, StationNode core, ServerPlayer player, FacilityService service) {
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(IncidentBook.DOCTOR).orElseThrow();
+		var doctor = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
+		doctor.setPos(player.position().add(2, 0, 0));
+		assertTrue(level.addFreshEntity(doctor));
+		assertTrue(core.assign(doctor, service, 0));
+		long version = core.version();
+		for (int index = 0; index < 11; index++) {
+			var worker = UUID.randomUUID();
+			core.bless(level, doctor, worker);
+			core.bless(level, doctor, worker);
+		}
+		assertEquals(IncidentBook.DOCTOR, core.claim().species());
+		core.bless(level, doctor, UUID.randomUUID());
+		assertEquals(IncidentBook.WHITE_NIGHT, core.claim().species());
+		assertEquals(version + 1, core.version());
+		assertTrue(doctor.isRemoved());
+		var replacement = assertInstanceOf(Mob.class, level.getEntity(core.claim().entity()));
+		assertEquals(doctor.getUUID(), replacement.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElseThrow());
+		assertTrue(core.release(player, service));
+		replacement.discard();
 	}
 
 	private static void checkWild(HeadlessTestServer server, ServerPlayer player, UUID facility) {

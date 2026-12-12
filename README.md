@@ -10,6 +10,8 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 
 ## 玩家操作
 
+`facility_rules/default.json` 可加入 `"incidents":{"bird_research":30,"blessing_limit":12,"swan_cooldown":40,"swan_damage":3,"meltdown_penalty":10}`。同一设施同一维度三鸟出逃，全部镇压后发放终末鸟研究点。黑天鹅之梦只对造成生命损失的直接近战触发精神反击。疫医在完整结算时按工作者 UUID 去重登记祝福，达到上限且白夜提供者可用时转换活体并保留标本身份。融毁超时仅扣本班待结算能源。
+
 独立版保留 `abnormality_egg_shell`、`containment_encapsulator` 和五级 `awakening_catalyst_*`。已登记标本死亡后，由签发设施主管用封装具右击卵壳，背包须留空位。催化剂右击核心时先取副手、再找背包中的休眠卵，匹配常规方案的 `risk.rating` 后才尝试放入，失败不消耗。原有直接放卵入口仍可用。
 
 `WildClaims.reserve(supervisor, facility, subject)` 允许 Java 扩展在服务端关联已加载的野生实体。按维度、物种和 256 格分区限制占用，每区每物种一个。野生卵壳 12000 刻后失效。旧账本中的野生记录与卵壳按占用版本和实体身份校验，独立账本已消费的记录不从旧存档重复导入。未开启自动野外刷怪。

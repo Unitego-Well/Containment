@@ -38,6 +38,39 @@ class FacilityLedgerTest {
 	private final WorkQueue queue = new WorkQueue();
 	private final RandomSource random = RandomSource.create(7);
 
+	@Test void birdEventRequiresOneDimensionAndPaysOnceAfterRestart() {
+		var book = ledger.incidents(facility);
+		var home = GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO);
+		var away = GlobalPos.of(Level.NETHER, BlockPos.ZERO);
+		var ids = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+		for (int index = 0; index < 3; index++) book.breach(ids.get(index), new IncidentBook.Breach(ids.get(index),
+				IncidentBook.BIRDS.get(index), index == 2 ? away : home, 0));
+		assertEquals(0, book.remaining());
+		book.breach(ids.getLast(), new IncidentBook.Breach(ids.getLast(), IncidentBook.BIRDS.getLast(), home, 0));
+		assertEquals(3, book.remaining());
+		ledger.suppress(facility, ids.getFirst(), 41);
+		ledger.suppress(facility, ids.getFirst(), 41);
+		var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertEquals(2, restored.incidents(facility).remaining());
+		for (var id : ids) restored.suppress(facility, id, 41);
+		assertEquals(0, restored.incidents(facility).remaining());
+		assertEquals(41, restored.progress(owner, facility, IncidentBook.APOCALYPSE).orElseThrow().researchPoints());
+	}
+
+	@Test void blessingsAndSwanCooldownSurviveCodecRoundTrip() {
+		var book = ledger.incidents(facility);
+		book.breach(unit, new IncidentBook.Breach(unit, IncidentBook.SWAN, GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO), 0));
+		assertTrue(book.retaliate(unit, 100, 40));
+		assertFalse(book.bless(unit, owner, 2));
+		assertFalse(book.bless(unit, owner, 2));
+		var saved = IncidentBook.CODEC.encodeStart(NbtOps.INSTANCE, book).getOrThrow();
+		var restored = IncidentBook.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertFalse(restored.retaliate(unit, 139, 40));
+		assertTrue(restored.retaliate(unit, 140, 40));
+		assertTrue(restored.bless(unit, UUID.randomUUID(), 2));
+	}
+
 	@Test void wildSlotsUseFloorDivisionAndRejectStaleReleases() {
 		var state = new WildClaims(Map.of());
 		var region = WildClaims.Region.at(GlobalPos.of(Level.OVERWORLD, new BlockPos(-1, 64, -257)), SPECIES);

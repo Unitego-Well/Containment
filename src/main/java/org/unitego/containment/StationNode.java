@@ -11,6 +11,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -71,6 +72,7 @@ final class StationNode extends BlockEntity {
 	private boolean restoreFixtures;
 	private LegacyFixtures fixtures;
 	private UUID breached;
+	private UUID specimenId;
 	private LegacyFacilities.Recovery recovery;
 	private long version;
 
@@ -99,6 +101,7 @@ final class StationNode extends BlockEntity {
 			version = previous.revision();
 			suppressionUntil = previous.cooldown();
 			breached = previous.breached();
+			specimenId = legacySpecimen;
 			recovery = previous.recovery();
 			alarm = breached != null;
 			restoreFixtures = true;
@@ -189,9 +192,16 @@ final class StationNode extends BlockEntity {
 		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
 		if (last >= Long.MAX_VALUE - 1) return false;
 		if (level instanceof ServerLevel world && !WildClaims.releaseForCapture(world, specimen, facility)) return false;
+		var tag = specimen.getPersistentData();
+		specimenId = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(specimen.getUUID());
+		if (level instanceof ServerLevel world && tag.getBooleanOr("containment:breached", false)) {
+			var issuer = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+			if (issuer != null) FacilityLedger.get(world.getServer()).suppress(issuer, specimen.getUUID(), FacilitySettings.get(world.getServer()).incidents().birdResearch());
+		}
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
+		tag.store("containment:specimen", UUIDUtil.CODEC, specimenId);
 		if (facility != null) specimen.getPersistentData().store("containment:issuer", UUIDUtil.CODEC, facility);
 		else specimen.getPersistentData().remove("containment:issuer");
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
@@ -212,8 +222,8 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room) {
-		if (risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
-		if (level instanceof ServerLevel world && world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
+		if (!(level instanceof ServerLevel world) || risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
+		if (world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
 			suppressionUntil = world.getGameTime() + FacilitySettings.get(world.getServer()).suppressorCooldown();
 			setChanged();
 			return false;
@@ -226,6 +236,12 @@ final class StationNode extends BlockEntity {
 			if (risk.escapable()) {
 				alarm = true;
 				breached = specimen.getUUID();
+				var ledger = FacilityLedger.get(world.getServer());
+				var book = ledger.incidents(facility);
+				if (book != null) {
+					book.breach(breached, new IncidentBook.Breach(specimenId == null ? breached : specimenId, claim.species, link().position(), 0));
+					ledger.setDirty();
+				}
 				specimen.getPersistentData().putBoolean("containment:breached", true);
 				specimen.getPersistentData().remove("containment:core");
 				claim = null;
@@ -234,6 +250,35 @@ final class StationNode extends BlockEntity {
 		}
 		setChanged();
 		return claim == null;
+	}
+
+	void bless(ServerLevel world, LivingEntity subject, UUID worker) {
+		if (claim == null || !IncidentBook.DOCTOR.equals(claim.species) || !claim.entity.equals(subject.getUUID()) || version >= Long.MAX_VALUE - 1) return;
+		var server = world.getServer();
+		var ledger = FacilityLedger.get(server);
+		var book = ledger.incidents(facility);
+		if (book == null) return;
+		if (specimenId == null) specimenId = claim.entity;
+		var rules = FacilitySettings.get(server).incidents();
+		boolean transform = book.bless(specimenId, worker, rules.blessingLimit());
+		ledger.setDirty();
+		if (!transform) return;
+		var program = WorkPrograms.current(server).get(IncidentBook.WHITE_NIGHT);
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(IncidentBook.WHITE_NIGHT).orElse(null);
+		if (type == null || program == null || !(type.create(world, EntitySpawnReason.COMMAND) instanceof LivingEntity replacement)) return;
+		replacement.absSnapTo(subject.getX(), subject.getY(), subject.getZ(), subject.getYRot(), subject.getXRot());
+		var data = replacement.getPersistentData();
+		data.store("containment:core", Link.CODEC, link());
+		data.store("containment:issuer", UUIDUtil.CODEC, facility);
+		data.store("containment:specimen", UUIDUtil.CODEC, specimenId);
+		data.putLong("containment:version", version + 1);
+		if (!world.addFreshEntity(replacement)) return;
+		claim = new Claim(replacement.getUUID(), IncidentBook.WHITE_NIGHT);
+		version++;
+		counter = program.risk().counter();
+		book.transformed(specimenId);
+		subject.discard();
+		setChanged();
 	}
 
 	void retire(LivingEntity subject) {
@@ -307,6 +352,7 @@ final class StationNode extends BlockEntity {
 			if (tag.read("containment:core", Link.CODEC).filter(existing -> !existing.equals(link())).isPresent()) return;
 			tag.store("containment:core", Link.CODEC, link());
 			tag.store("containment:issuer", UUIDUtil.CODEC, facility);
+			tag.store("containment:specimen", UUIDUtil.CODEC, specimenId == null ? claim.entity : specimenId);
 		}
 		var ledger = FacilityLedger.get(server);
 		if (!ledger.active(owner, facility)) return;
@@ -328,7 +374,7 @@ final class StationNode extends BlockEntity {
 		} else if (deadline <= now) {
 			var room = FacilityRoom.scan(world, this);
 			if (room == null || !claim.present(world, room)) return;
-			ledger.clearDeadline(facility, unit);
+			ledger.meltdown(facility, unit, FacilitySettings.get(server).incidents().meltdownPenalty());
 			if (decreaseCounter(subject, program.risk(), room)) {
 				programs.queue.cancel(owner, facility, unit);
 				StationWork.breach(world, room.nearestDoor(subject.position()), subject, owner);
@@ -357,6 +403,7 @@ final class StationNode extends BlockEntity {
 		output.putBoolean("alarm", alarm);
 		output.putBoolean("restore_fixtures", restoreFixtures);
 		output.storeNullable("breached", UUIDUtil.CODEC, breached);
+		output.storeNullable("identity", UUIDUtil.CODEC, specimenId);
 		output.storeNullable("recovery", LegacyFacilities.Recovery.CODEC, recovery);
 		output.putLong("revision", version);
 	}
@@ -378,6 +425,7 @@ final class StationNode extends BlockEntity {
 		alarm = input.getBooleanOr("alarm", false);
 		restoreFixtures = input.getBooleanOr("restore_fixtures", false);
 		breached = input.read("breached", UUIDUtil.CODEC).orElse(null);
+		specimenId = input.read("identity", UUIDUtil.CODEC).orElse(null);
 		recovery = input.read("recovery", LegacyFacilities.Recovery.CODEC).orElse(null);
 		version = input.getLongOr("revision", 0);
 	}

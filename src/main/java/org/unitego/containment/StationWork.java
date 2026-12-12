@@ -37,6 +37,11 @@ final class StationWork implements FacilityService.Site {
 	}
 
 	void settled(ServerLevel level, WorkQueue.Session session) {
+		if (IncidentBook.DOCTOR.equals(specimen.species()) && session.positive() + session.negative() == session.program.boxes()) {
+			var station = core.resolve(level, supervisor);
+			var doctor = specimen(level);
+			if (station != null && doctor != null && station.version() == session.assignment.claimVersion()) station.bless(level, doctor, session.worker);
+		}
 		var risk = session.program.risk();
 		if (session.negative() <= session.positive() || risk.counter() == 0) return;
 		var node = core.resolve(level, supervisor);

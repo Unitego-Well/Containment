@@ -134,7 +134,7 @@ public final class WildClaims extends SavedData {
 			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
 			if (account == null) return;
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);
-			specimen = entity;
+			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(entity);
 			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", 0), false, 0, Optional.empty(), origin);
 			if (!state.insert(specimen, claim)) return;
 		}
@@ -148,6 +148,7 @@ public final class WildClaims extends SavedData {
 		if (!level.addFreshEntity(shell)) return;
 		state.remove(specimen, claim);
 		if (!state.insert(specimen, next)) { shell.discard(); state.insert(specimen, claim); return; }
+		FacilityLedger.get(server).suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
 		claim.origin.ifPresent(link -> {
 			if (link.position().dimension() == level.dimension() && level.isLoaded(link.position().pos())
 					&& level.getBlockEntity(link.position().pos()) instanceof StationNode node && node.link().equals(link)) node.retire(subject);
