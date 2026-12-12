@@ -1,0 +1,133 @@
+package org.unitego.smoke;
+
+import com.mojang.logging.LogUtils;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.unitego.containment.ConductorScreen;
+import org.unitego.smoke.mixin.ConductorAccess;
+
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+@Mod(value = "containment_smoke", dist = Dist.CLIENT)
+public final class ClientSmoke {
+	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, RETURN, SAVE, DONE }
+	private static final Logger LOGGER = LogUtils.getLogger();
+	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
+	private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+	private Phase phase = Phase.TITLE;
+	private CompletableFuture<int[]> entities;
+	private int frames;
+
+	public ClientSmoke() {
+		NeoForge.EVENT_BUS.addListener(this::tick);
+	}
+
+	private static int specimen(ServerPlayer player, String name, int side) {
+		var level = player.level();
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.fromNamespaceAndPath("lobecorp", name)).orElseThrow();
+		if (!(type.create(level, EntitySpawnReason.COMMAND) instanceof Mob mob)) throw new IllegalStateException(name);
+		var forward = player.getLookAngle();
+		mob.setPos(player.position().add(forward.scale(5)).add(forward.z * side, 0, -forward.x * side));
+		mob.setNoAi(true);
+		mob.setNoGravity(true);
+		if (!level.addFreshEntity(mob)) throw new IllegalStateException(name);
+		return mob.getId();
+	}
+
+	private void tick(ClientTickEvent.Post event) {
+		if (phase == Phase.DONE) return;
+		var game = Minecraft.getInstance();
+		long handle = game.getWindow().handle();
+		if (GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_VISIBLE) != 0 || GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) != 0
+				|| game.mouseHandler.isMouseGrabbed() || System.nanoTime() >= deadline) {
+			throw new IllegalStateException("Client smoke guard failed at " + phase + " screen=" + game.screen);
+		}
+		if (game.getOverlay() != null) return;
+		switch (phase) {
+			case TITLE -> {
+				if (!game.isGameLoadFinished() || !(game.screen instanceof TitleScreen)) return;
+				var expected = Path.of(System.getProperty("containment.smokeDir")).toAbsolutePath().normalize();
+				if (!game.gameDirectory.toPath().toAbsolutePath().normalize().equals(expected) || ModList.get().isLoaded("lobecorp")) {
+					throw new IllegalStateException("Unexpected client identity");
+				}
+				LOGGER.info("SMOKE title hidden=true pid={} directory={}", ProcessHandle.current().pid(), expected);
+				phase = Phase.CREATE;
+				CreateWorldScreen.testWorld(game, () -> { throw new IllegalStateException("Cancelled test world"); });
+			}
+			case CREATE -> {
+				if (!(game.screen instanceof CreateWorldScreen screen)) return;
+				phase = Phase.JOIN;
+				screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0));
+			}
+			case JOIN -> {
+				var server = game.getSingleplayerServer();
+				if (game.player == null || game.level == null || game.screen != null || server == null) return;
+				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
+				if (Boolean.getBoolean("containment.smokeContent")) {
+					var id = game.player.getUUID();
+					entities = server.submit(() -> {
+						var player = Objects.requireNonNull(server.getPlayerList().getPlayer(id));
+						player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getOptional(EQUIPMENT).orElseThrow()));
+						return new int[]{specimen(player, "training_rabbits", -1), specimen(player, "the_queen_of_hatred", 1)};
+					});
+				}
+				phase = Phase.CONTENT;
+			}
+			case CONTENT -> {
+				if (entities != null) {
+					if (!entities.isDone() || game.level == null || game.player == null) return;
+					for (int id : entities.join()) if (!(game.level.getEntity(id) instanceof Mob)) return;
+					if (!EQUIPMENT.equals(BuiltInRegistries.ITEM.getKey(game.player.getMainHandItem().getItem())) || ++frames < 30) return;
+					LOGGER.info("SMOKE received both specimens and held item");
+					frames = 0;
+				}
+				var mapping = Objects.requireNonNull(KeyMapping.get("key.lobecorp.conductor.toggle"));
+				KeyMapping.click(mapping.getDefaultKey());
+				phase = Phase.CAMERA;
+			}
+			case CAMERA -> {
+				if (!(game.screen instanceof ConductorScreen screen) || !screen.active() || ++frames < 30) return;
+				var camera = game.gameRenderer.getMainCamera();
+				if (!camera.isDetached() || Math.abs(camera.xRot() - 58) > 0.01) throw new IllegalStateException("Camera not aligned");
+				if (((ConductorAccess) game.screen).smoke$token().equals(new UUID(0, 0))) return;
+				LOGGER.info("SMOKE conductor detached={} pitch={} response=true", camera.isDetached(), camera.xRot());
+				phase = Phase.RETURN;
+				screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_K, 0, 0));
+			}
+			case RETURN -> {
+				if (game.screen != null || game.gameRenderer.getMainCamera().isDetached()) return;
+				phase = Phase.SAVE;
+				game.disconnectFromWorld(Component.literal("Smoke test complete"));
+			}
+			case SAVE -> {
+				if (game.level != null || game.getSingleplayerServer() != null || !(game.screen instanceof TitleScreen)) return;
+				phase = Phase.DONE;
+				LOGGER.info("SMOKE saved and disconnected hidden=true grabbed=false");
+				game.stop();
+			}
+			case DONE -> {}
+		}
+	}
+}

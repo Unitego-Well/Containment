@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     `java-library`
     `maven-publish`
@@ -13,6 +15,16 @@ val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
 val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
 val headlessGame = providers.gradleProperty("headlessGame").orNull.toBoolean()
+val smokeDirectory = providers.gradleProperty("clientSmokeBatch").orNull?.let { batch ->
+    require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame)
+    layout.buildDirectory.dir("client-smoke/$batch/game").get().asFile
+}
+val smokeSources = smokeDirectory?.let {
+    sourceSets.create("clientSmoke") {
+        compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+        runtimeClasspath += sourceSets.main.get().runtimeClasspath
+    }
+}
 if (headlessGame) {
     val fixture = file("../Lobecorp/src/headless/java")
     require(fixture.isDirectory) { "Headless tests require the sibling Lobecorp test fixture" }
@@ -49,6 +61,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.mockito:mockito-core:5.25.0")
     testMods.forEach { coordinate -> testRuntimeOnly(coordinate) }
+    if (smokeSources != null) testMods.forEach { add(smokeSources.runtimeOnlyConfigurationName, it) }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -56,20 +69,55 @@ neoForge {
     version = "26.1.2.130"
     addModdingDependenciesTo(sourceSets.test.get())
     mods.register(modId) { sourceSet(sourceSets.main.get()) }
+    if (smokeSources != null) mods.register("containment_smoke") { sourceSet(smokeSources) }
     unitTest {
         enable()
         testedMod.set(mods.named(modId))
         loadedMods.set(setOf(mods.named(modId).get()))
     }
     runs {
+        if (smokeSources != null && smokeDirectory != null) register("smokeClient") {
+            client()
+            sourceSet.set(smokeSources)
+            loadedMods.set(listOf(neoForge.mods[modId], neoForge.mods["containment_smoke"]))
+            gameDirectory = smokeDirectory
+            systemProperty("containment.smokeDir", smokeDirectory.absolutePath)
+            systemProperty("containment.smokeContent", (testMods.any { it.contains(":EGO-Equipment:") } &&
+                testMods.any { it.contains(":EGO-Abnormalities:") }).toString())
+            programArguments.addAll("--width", "960", "--height", "540")
+        }
         register("client") {
             client()
+            loadedMods.set(listOf(neoForge.mods[modId]))
             gameDirectory = file("run/client")
         }
         register("server") {
             server()
+            loadedMods.set(listOf(neoForge.mods[modId]))
             gameDirectory = file("run/server")
             programArgument("--nogui")
+        }
+    }
+}
+
+if (smokeDirectory != null) {
+    tasks.matching { it.name == "runSmokeClient" }.configureEach {
+        timeout.set(Duration.ofMinutes(5))
+        doFirst {
+            require(smokeDirectory.listFiles().orEmpty().isEmpty()) { "Use a fresh clientSmokeBatch" }
+            val config = smokeDirectory.resolve("config")
+            check(config.mkdirs())
+            config.resolve("fml.toml").writeText("earlyWindowControl = false\nversionCheck = false\n")
+            smokeDirectory.resolve("options.txt").writeText(
+                "fullscreen:false\nonboardAccessibility:false\npauseOnLostFocus:false\nsoundCategory_master:0.0\nrenderDistance:4\n"
+            )
+        }
+        doLast {
+            val log = smokeDirectory.resolve("logs/latest.log").readText()
+            check(log.contains("SMOKE saved and disconnected hidden=true grabbed=false")) { "Client did not finish smoke test" }
+            check(!Regex("/(ERROR|FATAL)]|Missing block model:|Missing texture references in model|Unknown geo model format").containsMatchIn(log)) {
+                "Client log contains errors or unresolved models"
+            }
         }
     }
 }

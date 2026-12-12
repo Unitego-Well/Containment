@@ -1,0 +1,9 @@
+license="All Rights Reserved"
+
+[[mods]]
+modId="containment_smoke"
+version="1"
+displayName="Containment isolated client test"
+
+[[mixins]]
+config="containment_smoke.mixins.json"

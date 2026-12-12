@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "org.unitego.smoke.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["HiddenWindow", "NoMouseGrab", "ConductorAccess"],
+  "injectors": { "defaultRequire": 1 }
+}
