@@ -159,7 +159,7 @@ final class StandaloneFacilities implements FacilityService {
 						? station.validate(worker, assignment.unit(), assignment.claimVersion(), session.finishing(speed))
 						: Objects.requireNonNull(session.site.validate(worker, assignment.unit(), assignment.claimVersion()));
 				boolean completed = queue.tick(ledger, session, status, speed,
-						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom());
+						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom(), worker);
 				if (session.site instanceof StationWork && worker instanceof ServerPlayer player) {
 					if (!queue.current(session)) StationDialogs.notify(player, completed ? "success" : status == SiteStatus.LEFT ? "left" : "stopped");
 					else if (server.getTickCount() % 20 == 0) {

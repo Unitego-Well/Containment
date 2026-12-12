@@ -22,6 +22,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -43,6 +44,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -179,6 +181,7 @@ class FacilityServiceTest {
 		@BeforeEach
 		void room() {
 			reload(8, COW);
+			when(level.getRandom()).thenReturn(RandomSource.create(0));
 			when(level.isLoaded(any(BlockPos.class))).thenReturn(true);
 			when(level.getBlockState(any())).thenAnswer(call -> blocks.getOrDefault(call.getArgument(0), Blocks.STONE.defaultBlockState()));
 			when(level.getBlockEntity(any())).thenAnswer(call -> nodes.get(call.getArgument(0)));
@@ -260,6 +263,61 @@ class FacilityServiceTest {
 			click(begin);
 			click(choice(terminal, 0));
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		@Test
+		void failedWorkPersistsCounterAcrossReleaseAndOpensTheGateAtZero() {
+			var programs = new WorkPrograms();
+			var data = pack("containment/work_programs", COW, """
+					{"boxes":1,"preferences":{"extra:study":0},"risk":{"counter":2,"escapable":true,
+					"retaliation":{"spirit":3}}}
+					""");
+			programs.apply(programs.prepare(data, null), data, null);
+			doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
+			var resources = new CompoundTag();
+			when(player.getPersistentData()).thenReturn(resources);
+			when(specimen.getPersistentData()).thenReturn(new CompoundTag());
+			when(specimen.position()).thenReturn(Vec3.atCenterOf(INSIDE));
+			when(player.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+			when(player.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+			reserve();
+			move(INSIDE);
+			advance(280);
+			assertEquals(17F, resources.getFloatOr("containment:rationality", -1));
+			assertEquals(1, core.counter());
+			assertTrue(core.release(player, service));
+			assertTrue(core.register(level, service));
+			assertEquals(1, core.counter());
+			click(choice(terminal, 0));
+			advance(280);
+			assertNull(core.claim());
+			verify(level).scheduleTick(DOOR, FacilityBlocks.DOOR.get(), 100);
+		}
+
+		@Test
+		void fatalRetaliationCancelsBeforeTheLastBoxCanSettle() {
+			var programs = new WorkPrograms();
+			var data = pack("containment/work_programs", COW, """
+					{"boxes":2,"preferences":{"extra:study":0.5},"risk":{"retaliation":{"physics":5}}}
+					""");
+			programs.apply(programs.prepare(data, null), data, null);
+			doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
+			var random = mock(RandomSource.class);
+			when(random.nextDouble()).thenReturn(0.1, 0.9);
+			when(player.getRandom()).thenReturn(random);
+			when(player.damageSources()).thenReturn(mock(DamageSources.class));
+			when(player.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+			doAnswer(call -> {
+				doReturn(false).when(player).isAlive();
+				return true;
+			}).when(player).hurtServer(eq(level), any(), eq(5F));
+			reserve();
+			move(INSIDE);
+			advance(280);
+			assertFalse(player.isAlive());
+			when(player.isAlive()).thenReturn(true);
+			assertTrue(programs.queue.empty());
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
 		}
 
 		@Test

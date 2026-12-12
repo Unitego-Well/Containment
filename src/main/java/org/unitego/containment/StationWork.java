@@ -5,8 +5,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
+import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 
 import java.util.UUID;
 
@@ -28,6 +30,28 @@ final class StationWork implements FacilityService.Site {
 	}
 
 	BlockPos gate(Vec3 position) { return room.nearestDoor(position); }
+
+	LivingEntity specimen(ServerLevel level) {
+		return level.getEntity(specimen.entity()) instanceof LivingEntity living ? living : null;
+	}
+
+	void settled(ServerLevel level, WorkQueue.Session session) {
+		var risk = session.program.risk();
+		if (session.negative() <= session.positive() || risk.counter() == 0) return;
+		var node = core.resolve(level, supervisor);
+		var subject = specimen(level);
+		if (node == null || subject == null || node.version() != session.assignment.claimVersion()
+				|| !node.decreaseCounter(subject, risk)) return;
+		var door = gate(subject.position());
+		var state = level.getBlockState(door);
+		if (state.is(FacilityBlocks.DOOR.get())) {
+			FacilityBlocks.DOOR.get().setOpen(null, level, state, door, true);
+			level.scheduleTick(door, FacilityBlocks.DOOR.get(), 100);
+		}
+		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(subject, true));
+		var owner = level.getServer().getPlayerList().getPlayer(supervisor);
+		if (owner != null) StationDialogs.notify(owner, "breach");
+	}
 
 	@Override
 	public SiteStatus validate(LivingEntity worker, UUID unit, long claimVersion) {

@@ -1,7 +1,9 @@
 package org.unitego.containment;
 
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.Site;
@@ -42,20 +44,23 @@ final class WorkQueue {
 
 		int positive() { return positive; }
 		int negative() { return processed - positive; }
+		boolean retired() { return retired; }
 		boolean finishing(double speed) { return clock.finishing(duration(speed)); }
 
 		private static int duration(double speed) {
 			return Math.clamp(Math.round(280 * (1 - speed / 100)), 200, 360);
 		}
 
-		private void advance(double speed, double bonus, RandomSource random) {
+		private boolean advance(double speed, double bonus, RandomSource random, LivingEntity actor) {
 			clock.advance(duration(speed));
 			int due = clock.boxesDue(program.boxes());
 			double chance = Math.clamp(program.preferences().get(assignment.workType()) + bonus / 100, 0, 1);
 			while (processed < due) {
-				if (random.nextDouble() < chance) positive++;
 				processed++;
+				if (random.nextDouble() < chance) positive++;
+				else if (site instanceof StationWork station && !WorkRetaliation.apply(station, this, actor)) return false;
 			}
+			return true;
 		}
 	}
 
@@ -118,6 +123,10 @@ final class WorkQueue {
 	}
 
 	boolean tick(FacilityLedger ledger, Session session, SiteStatus status, double speed, double bonus, RandomSource random) {
+		return tick(ledger, session, status, speed, bonus, random, null);
+	}
+
+	boolean tick(FacilityLedger ledger, Session session, SiteStatus status, double speed, double bonus, RandomSource random, LivingEntity actor) {
 		var assignment = session.assignment;
 		if (!current(session)) return false;
 		if (!ledger.active(session.supervisor, assignment.facility()) || status == SiteStatus.INVALID) {
@@ -127,11 +136,15 @@ final class WorkQueue {
 		session.paused = status == SiteStatus.PAUSED;
 		if (session.paused) return false;
 		if (status == SiteStatus.ACTIVE) {
-			session.advance(speed, bonus, random);
+			if (!session.advance(speed, bonus, random, actor)) {
+				remove(session);
+				return false;
+			}
 			if (session.processed < session.program.boxes()) return false;
 		}
 		if (!remove(session)) return false;
 		boolean settled = ledger.award(session.supervisor, assignment.facility(), assignment.species(), session.program, session.positive);
+		if (settled && session.site instanceof StationWork station && actor.level() instanceof ServerLevel level) station.settled(level, session);
 		return settled && status == SiteStatus.ACTIVE;
 	}
 }

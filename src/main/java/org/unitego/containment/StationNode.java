@@ -16,7 +16,10 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
+import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.util.UUID;
 
@@ -52,6 +55,7 @@ final class StationNode extends BlockEntity {
 	private UUID facility;
 	private Link destination;
 	private Claim claim;
+	private int counter = -1;
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -68,6 +72,7 @@ final class StationNode extends BlockEntity {
 	UUID facility() { return facility; }
 	UUID owner() { return owner; }
 	Claim claim() { return claim; }
+	int counter() { return counter; }
 	long version() { return version; }
 
 	boolean accessible(ServerPlayer player) {
@@ -128,9 +133,29 @@ final class StationNode extends BlockEntity {
 		if (candidates.size() != 1) return false;
 		var specimen = candidates.getFirst();
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
+		var risk = service.program(claim.species()).orElseThrow().risk();
+		counter = risk.counter();
+		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
 		version++;
 		setChanged();
+		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(specimen, false));
 		return true;
+	}
+
+	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk) {
+		if (risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
+		counter = (counter <= 0 ? risk.counter() : Math.min(counter, risk.counter())) - 1;
+		if (counter > 0) specimen.getPersistentData().putInt("containment:counter", counter);
+		else {
+			specimen.getPersistentData().remove("containment:counter");
+			counter = risk.counter();
+			if (risk.escapable()) {
+				claim = null;
+				version++;
+			}
+		}
+		setChanged();
+		return claim == null;
 	}
 
 	boolean release(ServerPlayer player, FacilityService service) {
@@ -150,6 +175,7 @@ final class StationNode extends BlockEntity {
 		output.storeNullable("account", UUIDUtil.CODEC, facility);
 		output.storeNullable("destination", Link.CODEC, destination);
 		output.storeNullable("specimen", Claim.CODEC, claim);
+		output.putInt("counter", counter);
 		output.putLong("revision", version);
 	}
 
@@ -161,6 +187,7 @@ final class StationNode extends BlockEntity {
 		facility = input.read("account", UUIDUtil.CODEC).orElse(null);
 		destination = input.read("destination", Link.CODEC).orElse(null);
 		claim = input.read("specimen", Claim.CODEC).orElse(null);
+		counter = input.getIntOr("counter", -1);
 		version = input.getLongOr("revision", 0);
 	}
 }

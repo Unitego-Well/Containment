@@ -12,6 +12,8 @@
   "screen.lobecorp.containment.employee_assign": "Assign %s · %s",
   "item.lobecorp.facility_linker": "Facility Linker",
   "entity.lobecorp.facility_employee": "Facility Employee",
+  "station.containment.counter": "Qliphoth counter: %s",
+  "station.containment.breach": "Containment breached!",
   "station.containment.denied": "Supervisor only. Check the core link and distance.",
   "station.containment.selected": "Core selected. Use a station or unused core within 32 blocks.",
   "station.containment.unlinked": "No link made. Select the source core and then a valid target.",

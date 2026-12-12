@@ -143,8 +143,10 @@ final class StationDialogs {
 		void populate(ServerPlayer actor, StationBlock.Kind kind, StationNode core, FacilityService service, Progress state) {
 			line(text("energy", state.pendingEnergy(), state.target(), state.settledEnergy()));
 			var species = species(core);
-			if (core.claim() != null) line(text("specimen", species.toString(), state.researchPoints()));
-			else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
+			if (core.claim() != null) {
+				line(text("specimen", species.toString(), state.researchPoints()));
+				if (core.counter() > 0) line(text("counter", core.counter()));
+			} else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
 			switch (kind) {
 				case CORE -> {
 					if (core.claim() == null) choices.add(new Choice(text("register"), (player, api, node, input) -> {

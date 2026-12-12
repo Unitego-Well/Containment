@@ -1,6 +1,6 @@
 # Containment · 收容
 
-Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.1`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
+Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.2`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
 
 内置内容由已安装的 Mod 提供。没有异想体时不生成替代档案；第三方仍可提交自己的工作上下文。Java API 与数据包走相同的服务端结算。不会因为可选物品不存在而创建空气物品或扣除代价。
 
@@ -41,6 +41,12 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 `start` 接受由服务端站点创建的 `Assignment` 和 `Site`。宿主负责校验房间、标本和员工权限，必须在 `validate` 中检查 `unit` 和 `claimVersion`。每名工作者和每个单元同一时刻只运行一个任务。工作持续 200 至 360 刻，基准 280 刻，速度变化保留进度。`status` 返回正负箱格和暂停状态。提前离开只结算已产生的箱格，失效和取消则完全不结算。完整工作从队列移除后才发奖，员工礼物交给主管，剩余物品在工作者位置按主管 UUID 保护掉落。
 
 `progress` 返回独立的能源与研究余额。`settleShift` 要求达到目标；`terminateShift` 清空暂存能源并扣除不超过现有余额的惩罚。二者都终止本设施的工作。`unlock` 逐阶段扣研究点；`manufacture` 比较 `available` 给出的原始报价，检查材料、产物空间和已结算能源后才扣费。服务器重启或成功重载会取消运行中的任务，不清除已入账的进度。
+
+## 工作风险
+
+独立站点的方案可选 `"risk":{"counter":3,"escapable":true,"retaliation":{"erosion":3.5}}`。省略时不反击且不出逃。未防护的负箱触发 `WorkIncidentEvent.Retaliation`，Java 监听器可取消默认反击。物理扣生命，精神扣理智，侵蚀同时扣生命和理智，灵魂扣灵魂值。承伤读取光之种属性。独立版理智和灵魂保存在工作者身上，每 20 刻恢复 1 点，超额伤害扣生命；未接入旧宿主的恢复系统。死亡取消本次结算。
+
+负箱多于正箱的有效结算使计数减少 1。解除再登记不能刷回剩余计数。可出逃标本归零时解除登记、打开最近的气密门并发送 `WorkIncidentEvent`；重新关门收容后再登记可撤销追击。第三方 `FacilityService.Site` 自行实现标本及风险处理，不自动向任意 Java 工作者施加反击。
 
 ## 工作奖励
 
