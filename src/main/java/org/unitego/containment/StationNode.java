@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
@@ -27,13 +28,16 @@ import java.util.UUID;
 
 final class StationNode extends BlockEntity {
 	record Link(GlobalPos position, UUID unit) {
-		static final Codec<Link> CODEC = RecordCodecBuilder.create(fields -> fields.group(
+		private static final UUID UNVERIFIED = new UUID(0, 0);
+		private static final Codec<Link> CURRENT = RecordCodecBuilder.create(fields -> fields.group(
 				GlobalPos.CODEC.fieldOf("position").forGetter(Link::position),
-				UUIDUtil.CODEC.fieldOf("unit").forGetter(Link::unit)
+				UUIDUtil.CODEC.optionalFieldOf("unit", UNVERIFIED).forGetter(Link::unit)
 		).apply(fields, Link::new));
+		static final Codec<Link> CODEC = Codec.either(CURRENT, GlobalPos.CODEC).xmap(
+				value -> value.map(link -> link, pos -> new Link(pos, UNVERIFIED)), Either::left);
 
 		StationNode resolve(ServerLevel level, UUID owner) {
-			if (level.dimension() != position.dimension() || !level.isLoaded(position.pos())) return null;
+			if (unit.equals(UNVERIFIED) || level.dimension() != position.dimension() || !level.isLoaded(position.pos())) return null;
 			return level.getBlockEntity(position.pos()) instanceof StationNode node && !node.isRemoved()
 					&& unit.equals(node.unit) && owner.equals(node.owner) ? node : null;
 		}

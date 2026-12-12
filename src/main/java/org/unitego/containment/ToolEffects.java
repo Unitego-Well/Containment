@@ -16,6 +16,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Context;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Phase;
@@ -117,14 +118,16 @@ final class ToolEffects {
 		if (!item.getNamespace().equals("lobecorp") || !item.getPath().endsWith("_weapon")) return false;
 		var key = id("equipment.ego_reinforcement");
 		var current = stack.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
-		int rank = current.modifiers().stream().filter(entry -> entry.matches(Attributes.ATTACK_DAMAGE, key))
-				.mapToInt(entry -> (int) entry.modifier().amount()).findFirst().orElse(0);
+		int rank = stack.getOrDefault(EquipmentComponents.REINFORCEMENT.get(), current.modifiers().stream()
+				.filter(entry -> entry.matches(Attributes.ATTACK_DAMAGE, key)).mapToInt(entry -> (int) entry.modifier().amount()).findFirst().orElse(0));
 		if (rank < 0 || rank >= 3) return false;
 		int next = context.actor().getRandom().nextDouble() < 0.8 - 0.15 * rank ? rank + 1 : Math.max(0, rank - 1);
 		var updated = new ItemAttributeModifiers(current.modifiers().stream().filter(entry -> !entry.matches(Attributes.ATTACK_DAMAGE, key)).toList());
 		if (next > 0) updated = updated.withModifierAdded(Attributes.ATTACK_DAMAGE,
 				new AttributeModifier(key, next, ADD_VALUE), EquipmentSlotGroup.MAINHAND);
 		stack.set(DataComponents.ATTRIBUTE_MODIFIERS, updated);
+		if (next == 0) stack.remove(EquipmentComponents.REINFORCEMENT.get());
+		else stack.set(EquipmentComponents.REINFORCEMENT.get(), next);
 		return true;
 	}
 

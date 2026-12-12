@@ -10,6 +10,7 @@ import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
@@ -587,6 +588,21 @@ class FacilityServiceTest {
 			advance(1);
 			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void positionOnlyLegacyLinksDecodeButDoNotGrantAccess() {
+			var position = core.link().position();
+			var encoded = GlobalPos.CODEC.encodeStart(NbtOps.INSTANCE, position).getOrThrow();
+			var tagged = new CompoundTag();
+			tagged.put("position", encoded);
+			tagged.putBoolean("door", false);
+			for (var legacy : List.of(encoded, tagged)) {
+				var link = StationNode.Link.CODEC.parse(NbtOps.INSTANCE, legacy).getOrThrow();
+				assertEquals(position, link.position());
+				assertNull(link.resolve(level, worker));
+			}
+			assertSame(core, core.link().resolve(level, worker));
 		}
 
 		@Test
