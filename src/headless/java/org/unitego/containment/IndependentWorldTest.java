@@ -13,6 +13,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
@@ -26,13 +29,18 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import org.unitego.lobecorp.integration.HeadlessTestServer;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
+import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -48,11 +56,13 @@ class IndependentWorldTest {
 	void newWorldSurvivesRestart(@TempDir Path directory) throws Exception {
 		var profile = new GameProfile(UUID.randomUUID(), "Supervisor");
 		UUID facility;
+		UUID subject;
 		try (var server = HeadlessTestServer.start(directory)) {
 			var service = verifyProviders(server);
 			checkGifts(server);
 			var level = server.overworld();
 			server.loadTickingChunk(CORE);
+			subject = prepareSubject(level);
 			var player = server.createPlayer(profile);
 			player.setPos(Vec3.atBottomCenterOf(CORE.south(2)));
 			place(player, CORE, FacilityBlocks.CORE.get());
@@ -79,7 +89,28 @@ class IndependentWorldTest {
 			assertTrue(progress.active());
 			assertEquals(30, progress.target());
 			checkGate(server.overworld(), true);
+			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
+			assertEquals(0.5D, restored.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
+			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
+			assertEquals(new CombatAttachments.Balances(7, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
+			assertTrue(restored.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
 		}
+	}
+
+	private static UUID prepareSubject(ServerLevel level) {
+		var subject = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
+		assertNotNull(subject);
+		subject.setNoAi(true);
+		subject.setNoGravity(true);
+		subject.setPos(Vec3.atBottomCenterOf(CORE.west(2)));
+		subject.getAttribute(CombatAttributes.MAX_RATIONALITY).setBaseValue(20);
+		subject.getAttribute(CombatAttributes.DAMAGE_TAKEN).setBaseValue(0.5);
+		subject.setData(CombatAttachments.RESOURCES, new CombatAttachments.Balances(5, 4, 10, 10));
+		subject.setData(CombatAttachments.RECOVERY, 900L);
+		subject.getData(CombatAttachments.BREAK).putBoolean("panic_broken", true);
+		assertTrue(level.addFreshEntity(subject));
+		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 3F)));
+		return subject.getUUID();
 	}
 
 	private static void checkGifts(HeadlessTestServer server) {
