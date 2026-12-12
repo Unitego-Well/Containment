@@ -109,6 +109,7 @@ class FacilityServiceTest {
 		when(player.isAlive()).thenReturn(true);
 		when(player.getRandom()).thenReturn(RandomSource.create(7));
 		when(player.getInventory()).thenReturn(inventory);
+		when(player.getPersistentData()).thenReturn(new CompoundTag());
 		when(inventory.getMaxStackSize()).thenReturn(64);
 		Arrays.fill(slots, ItemStack.EMPTY);
 		when(inventory.getItem(anyInt())).thenAnswer(call -> slots[call.getArgument(0, Integer.class)]);
@@ -135,6 +136,9 @@ class FacilityServiceTest {
 	}
 
 	private void reload(int energy, Identifier species) {
+		var tools = new ToolPrograms();
+		tools.apply(Map.of(), null, null);
+		doReturn(tools).when(managers).getListener(ToolPrograms.KEY);
 		var programs = new WorkPrograms();
 		var work = pack("containment/work_programs", species, """
 				{"boxes":4,"preferences":{"extra:study":1.0},"energy_per_box":3,
@@ -199,6 +203,7 @@ class FacilityServiceTest {
 			}).when(player).openDialog(any());
 			var id = UUID.randomUUID();
 			when(specimen.getUUID()).thenReturn(id);
+			when(specimen.getPersistentData()).thenReturn(new CompoundTag());
 			doReturn(EntityType.COW).when(specimen).getType();
 			when(specimen.isAlive()).thenReturn(true);
 			when(specimen.blockPosition()).thenReturn(new BlockPos(3, 1, 3));
@@ -270,6 +275,64 @@ class FacilityServiceTest {
 			click(begin);
 			click(choice(terminal, 0));
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		@Test
+		void instantToolUsesItsOwnDataPackAndNeverProducesWorkBoxes() {
+			reload(8);
+			var tools = ToolPrograms.current(server);
+			var pack = pack("containment/tool_programs", COW, """
+					{"mode":"INSTANT","duration_ticks":0,"heal":2,
+					"research_stages":[{"id":"extra:observe","points":1}]}
+					""");
+			tools.apply(tools.prepare(pack, null), pack, null);
+			assertTrue(service.program(COW).isEmpty());
+			assertTrue(service.tool(COW).isPresent());
+			click(choice(core, 0));
+			assertTrue(service.beginShift(player, core.facility(), 4));
+			click(choice(terminal, 0));
+			click(choice(terminal, 0));
+			verify(player).heal(2F);
+			click(choice(terminal, 1));
+			var progress = service.progress(player, core.facility(), COW).orElseThrow();
+			assertTrue(progress.unlockedStages().contains(STAGE));
+			assertEquals(0, progress.pendingEnergy());
+			assertEquals(0, progress.researchPoints());
+			assertTrue(WorkPrograms.current(server).queue.empty());
+		}
+
+		@Test
+		void timedToolRequiresRoomOrValidLoanAndNoRewardAfterExpiry() {
+			reload(8);
+			var tools = ToolPrograms.current(server);
+			var data = pack("containment/tool_programs", COW, """
+					{"mode":"CHANNELLED","duration_ticks":30,"heal":3}
+					""");
+			tools.apply(tools.prepare(data, null), data, null);
+			click(choice(core, 0));
+			assertTrue(service.beginShift(player, core.facility(), 4));
+			assertFalse(tools.use(player, core, false));
+			move(INSIDE);
+			assertTrue(tools.use(player, core, false));
+			assertFalse(tools.use(player, core, true));
+			when(level.getGameTime()).thenReturn(10L);
+			move(OUTSIDE);
+			advance(1);
+			assertFalse(tools.held(player, core));
+			data = pack("containment/tool_programs", COW, """
+					{"mode":"BORROWED","duration_ticks":30,"heal":3}
+					""");
+			tools.apply(tools.prepare(data, null), data, null);
+			assertTrue(tools.use(player, core, false));
+			when(level.getGameTime()).thenReturn(40L);
+			advance(1);
+			assertFalse(tools.use(player, core, true));
+			verify(player, never()).heal(anyFloat());
+			assertTrue(tools.use(player, core, false));
+			when(level.getGameTime()).thenReturn(41L);
+			assertTrue(tools.use(player, core, true));
+			verify(player).heal(3F);
+			assertEquals(1, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
 		}
 
 		@Test
@@ -653,6 +716,8 @@ class FacilityServiceTest {
 		var facility = assignment.facility();
 		assignment = new Assignment(facility, assignment.unit(), 2, species, Identifier.parse("lobecorp:instinct"));
 		assertEquals(catalog, service.program(species).isPresent());
+		assertEquals(catalog, service.tool(Identifier.parse("lobecorp:theresia")).isPresent());
+		assertEquals(catalog, service.tool(Identifier.parse("lobecorp:old_faith_and_promise")).isPresent());
 		assertTrue(service.beginShift(player, facility, 90));
 		if (!catalog) {
 			assertFalse(start());

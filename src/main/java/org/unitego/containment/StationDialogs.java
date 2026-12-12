@@ -20,6 +20,7 @@ import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
+import org.unitego.seedoflight.api.containment.WorkProgram;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -146,6 +147,9 @@ final class StationDialogs {
 			if (core.claim() != null) {
 				line(text("specimen", species.toString(), state.researchPoints()));
 				if (core.counter() > 0) line(text("counter", core.counter()));
+				var server = actor.level().getServer();
+				long deadline = FacilityLedger.get(server).deadline(core.facility(), core.link().unit());
+				if (deadline > 0) line(text("meltdown", species.toString(), Math.max(0, deadline - server.overworld().getGameTime() + 19) / 20));
 			} else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
 			switch (kind) {
 				case CORE -> {
@@ -198,7 +202,19 @@ final class StationDialogs {
 		private void terminal(ServerPlayer actor, StationNode core, FacilityService service, Progress state, Identifier species) {
 			var program = service.program(species).orElse(null);
 			if (program == null) {
-				line(text("unavailable"));
+				var tool = service.tool(species).orElse(null);
+				if (tool == null) {
+					line(text("unavailable"));
+					return;
+				}
+				if (state.active()) {
+					var programs = ToolPrograms.current(actor.level().getServer());
+					var held = programs.held(actor, core);
+					line(text("tool_mode", tool.mode().name(), tool.duration()));
+					choices.add(new Choice(text(held ? "tool_return" : "tool_use"), (player, api, node, input) ->
+							report(player, programs.use(player, node, held))));
+				} else line(text("idle"));
+				research(tool.stages(), species, state);
 				return;
 			}
 			var work = service.status(actor, core.facility(), core.link().unit()).orElse(null);
@@ -229,7 +245,11 @@ final class StationDialogs {
 					}
 				}
 			} else line(text("idle"));
-			program.stages().stream().filter(stage -> !state.unlockedStages().contains(stage.id())).findFirst().ifPresent(stage -> {
+			research(program.stages(), species, state);
+		}
+
+		private void research(List<WorkProgram.Stage> stages, Identifier species, Progress state) {
+			stages.stream().filter(stage -> !state.unlockedStages().contains(stage.id())).findFirst().ifPresent(stage -> {
 				line(text("stage", stage.id().toString(), stage.points()));
 				choices.add(new Choice(text("unlock"), (player, api, node, input) ->
 						report(player, api.unlock(player, node.facility(), species, stage.id()))));

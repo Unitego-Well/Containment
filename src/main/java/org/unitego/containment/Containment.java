@@ -17,6 +17,8 @@ public final class Containment {
 
 	public Containment(IEventBus bus) {
 		if (STANDALONE) {
+			ToolEffects.init(bus);
+			NeoForge.EVENT_BUS.addListener(ToolEffects::register);
 			bus.addListener(WorkCue::register);
 			bus.addListener(ConductorPanel::register);
 			NeoForge.EVENT_BUS.addListener(ConductorPanel::click);
@@ -39,6 +41,7 @@ public final class Containment {
 		event.addRetainedListener(WorkRewards.KEY, new WorkRewards(items));
 		event.addRetainedListener(Blueprints.KEY, new Blueprints(items));
 		event.addRetainedListener(WorkPrograms.KEY, new WorkPrograms());
+		if (STANDALONE) event.addRetainedListener(ToolPrograms.KEY, new ToolPrograms());
 	}
 
 	private static void complete(WorkCompletedEvent event) {

@@ -129,17 +129,22 @@ final class StationNode extends BlockEntity {
 		if (room == null || room.open()) return false;
 		var candidates = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity ->
 				!(entity instanceof Player || entity instanceof Employee) && entity.isAlive() && room.inside(entity.blockPosition())
-						&& service.program(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())).isPresent());
+						&& supported(service, entity));
 		if (candidates.size() != 1) return false;
 		var specimen = candidates.getFirst();
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
-		var risk = service.program(claim.species()).orElseThrow().risk();
+		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
 		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
 		version++;
 		setChanged();
 		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(specimen, false));
 		return true;
+	}
+
+	private static boolean supported(FacilityService service, LivingEntity entity) {
+		var species = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+		return service.program(species).isPresent() || service.tool(species).isPresent();
 	}
 
 	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk) {
@@ -160,11 +165,41 @@ final class StationNode extends BlockEntity {
 
 	boolean release(ServerPlayer player, FacilityService service) {
 		if (claim == null) return false;
+		FacilityLedger.get(player.level().getServer()).clearDeadline(facility, unit);
 		service.cancel(player, facility, unit);
 		claim = null;
 		version++;
 		setChanged();
 		return true;
+	}
+
+	void tickCore() {
+		if (claim == null || facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
+		var server = world.getServer();
+		var ledger = FacilityLedger.get(server);
+		if (!ledger.active(owner, facility)) return;
+		var programs = WorkPrograms.current(server);
+		var program = programs.get(claim.species);
+		if (program == null || program.risk().counter() == 0 || !(world.getEntity(claim.entity) instanceof LivingEntity subject)
+				|| !subject.isAlive()) return;
+		var job = programs.queue.status(owner, facility, unit);
+		if (job.isPresent() && !job.get().paused()) return;
+		long now = server.overworld().getGameTime();
+		long deadline = ledger.deadline(facility, unit);
+		if (deadline == 0) {
+			if (ledger.schedule(facility, unit, now)) {
+				var player = server.getPlayerList().getPlayer(owner);
+				if (player != null) player.sendSystemMessage(StationDialogs.text("meltdown", claim.species.toString(), 60));
+			}
+		} else if (deadline <= now) {
+			var room = FacilityRoom.scan(world, this);
+			if (room == null || !claim.present(world, room)) return;
+			ledger.clearDeadline(facility, unit);
+			if (decreaseCounter(subject, program.risk())) {
+				programs.queue.cancel(owner, facility, unit);
+				StationWork.breach(world, room.nearestDoor(subject.position()), subject, owner);
+			}
+		}
 	}
 
 	@Override

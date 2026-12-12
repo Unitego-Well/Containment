@@ -21,12 +21,13 @@ import java.util.UUID;
 
 final class FacilityLedger extends SavedData {
 	private static final Codec<Set<Identifier>> IDS = Identifier.CODEC.listOf().xmap(Set::copyOf, List::copyOf);
-	private record Research(long points, Set<Identifier> stages, Set<Identifier> blueprints) {
-		static final Research EMPTY = new Research(0, Set.of(), Set.of());
+	private record Research(long points, Set<Identifier> stages, Set<Identifier> blueprints, int observations) {
+		static final Research EMPTY = new Research(0, Set.of(), Set.of(), 0);
 		static final Codec<Research> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				Codec.LONG.fieldOf("points").forGetter(Research::points),
 				IDS.fieldOf("archive_stages").forGetter(Research::stages),
-				IDS.fieldOf("blueprints").forGetter(Research::blueprints)
+				IDS.fieldOf("blueprints").forGetter(Research::blueprints),
+				Codec.intRange(0, 2).optionalFieldOf("observations", 0).forGetter(Research::observations)
 		).apply(fields, Research::new));
 
 		Research {
@@ -42,7 +43,9 @@ final class FacilityLedger extends SavedData {
 				Codec.LONG.fieldOf("target").forGetter(account -> account.target),
 				Codec.LONG.fieldOf("pending_energy").forGetter(account -> account.pending),
 				Codec.LONG.fieldOf("settled_energy").forGetter(account -> account.settled),
-				Codec.unboundedMap(Identifier.CODEC, Research.CODEC).fieldOf("research").forGetter(account -> account.research)
+				Codec.unboundedMap(Identifier.CODEC, Research.CODEC).fieldOf("research").forGetter(account -> account.research),
+				Codec.LONG.optionalFieldOf("next_meltdown", 0L).forGetter(account -> account.nextMeltdown),
+				Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG).optionalFieldOf("meltdowns", Map.of()).forGetter(account -> account.meltdowns)
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -51,8 +54,11 @@ final class FacilityLedger extends SavedData {
 		long pending;
 		long settled;
 		long shiftRevision;
+		long nextMeltdown;
+		final Map<UUID, Long> meltdowns;
 
-		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research) {
+		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
+		        long nextMeltdown, Map<UUID, Long> meltdowns) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -61,6 +67,8 @@ final class FacilityLedger extends SavedData {
 			this.pending = pending;
 			this.settled = settled;
 			this.research = new HashMap<>(research);
+			this.nextMeltdown = nextMeltdown;
+			this.meltdowns = new HashMap<>(meltdowns);
 		}
 
 		Research research(Identifier species) { return research.getOrDefault(species, Research.EMPTY); }
@@ -81,7 +89,7 @@ final class FacilityLedger extends SavedData {
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of()));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of()));
 		setDirty();
 		return id;
 	}
@@ -100,10 +108,16 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean begin(UUID supervisor, UUID id, long target) {
+		return begin(supervisor, id, target, 0);
+	}
+
+	boolean begin(UUID supervisor, UUID id, long target, long now) {
 		var account = owned(supervisor, id);
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
 		account.target = target;
 		account.shiftRevision++;
+		account.nextMeltdown = now + 2400;
+		account.meltdowns.clear();
 		setDirty();
 		return true;
 	}
@@ -115,6 +129,32 @@ final class FacilityLedger extends SavedData {
 
 	long shiftRevision(UUID id) { return accounts.get(id).shiftRevision; }
 
+	long deadline(UUID id, UUID unit) {
+		var account = accounts.get(id);
+		return account == null || account.target == 0 ? 0 : account.meltdowns.getOrDefault(unit, 0L);
+	}
+
+	boolean schedule(UUID id, UUID unit, long now) {
+		var account = accounts.get(id);
+		if (account == null || account.target == 0 || account.nextMeltdown > now || account.meltdowns.containsKey(unit)) return false;
+		account.nextMeltdown = now + 2400;
+		account.meltdowns.put(unit, now + 1200);
+		setDirty();
+		return true;
+	}
+
+	void clearDeadline(UUID id, UUID unit) {
+		var account = accounts.get(id);
+		if (account != null && account.meltdowns.remove(unit) != null) setDirty();
+	}
+
+	boolean rewind(UUID owner, UUID id, long now) {
+		var account = owned(owner, id);
+		if (account == null || account.target == 0 || !account.meltdowns.values().removeIf(deadline -> deadline > now)) return false;
+		setDirty();
+		return true;
+	}
+
 	boolean award(UUID supervisor, UUID id, Identifier species, WorkProgram program, int positive) {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || !program.enabled() || positive < 0 || positive > program.boxes()) return false;
@@ -123,7 +163,25 @@ final class FacilityLedger extends SavedData {
 		long points = (long) positive * program.pointsPerBox();
 		if (points > Long.MAX_VALUE - previous.points || energy > Long.MAX_VALUE - account.pending - account.settled) return false;
 		account.pending += energy;
-		account.research.put(species, new Research(previous.points + points, previous.stages, previous.blueprints));
+		account.research.put(species, new Research(previous.points + points, previous.stages, previous.blueprints, previous.observations));
+		setDirty();
+		return true;
+	}
+
+	boolean observe(UUID supervisor, UUID id, Identifier species) {
+		var account = owned(supervisor, id);
+		if (account == null || account.target == 0) return false;
+		var previous = account.research(species);
+		if (previous.observations >= 2 || previous.points == Long.MAX_VALUE) return false;
+		account.research.put(species, new Research(previous.points + 1, previous.stages, previous.blueprints, previous.observations + 1));
+		setDirty();
+		return true;
+	}
+
+	boolean convert(UUID supervisor, UUID id, int amount) {
+		var account = owned(supervisor, id);
+		if (account == null || account.target == 0 || amount <= 0 || amount > Long.MAX_VALUE - account.pending - account.settled) return false;
+		account.pending += amount;
 		setDirty();
 		return true;
 	}
@@ -132,6 +190,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || account.pending < account.target) return false;
 		account.settled += account.pending;
+		account.meltdowns.clear();
 		account.pending = 0;
 		account.target = 0;
 		setDirty();
@@ -142,6 +201,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || penalty < 0) return false;
 		account.settled -= Math.min(penalty, account.settled);
+		account.meltdowns.clear();
 		account.pending = 0;
 		account.target = 0;
 		setDirty();
@@ -149,17 +209,21 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean unlock(UUID supervisor, UUID id, Identifier species, WorkProgram program, Identifier requested) {
+		return program.enabled() && unlock(supervisor, id, species, program.stages(), requested);
+	}
+
+	boolean unlock(UUID supervisor, UUID id, Identifier species, List<WorkProgram.Stage> stagesInOrder, Identifier requested) {
 		var account = owned(supervisor, id);
-		if (account == null || !program.enabled()) return false;
+		if (account == null) return false;
 		var previous = account.research(species);
-		for (var stage : program.stages()) {
+		for (var stage : stagesInOrder) {
 			if (previous.stages.contains(stage.id())) continue;
 			if (!stage.id().equals(requested) || previous.points < stage.points()) return false;
 			var stages = new HashSet<>(previous.stages);
 			var blueprints = new HashSet<>(previous.blueprints);
 			stages.add(stage.id());
 			blueprints.addAll(stage.blueprints());
-			account.research.put(species, new Research(previous.points - stage.points(), stages, blueprints));
+			account.research.put(species, new Research(previous.points - stage.points(), stages, blueprints, previous.observations));
 			setDirty();
 			return true;
 		}

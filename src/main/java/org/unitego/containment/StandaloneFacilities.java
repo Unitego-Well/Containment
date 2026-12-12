@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
 import org.unitego.seedoflight.api.containment.WorkProgram;
@@ -50,7 +51,7 @@ final class StandaloneFacilities implements FacilityService {
 
 	@Override
 	public boolean beginShift(ServerPlayer supervisor, UUID facility, long target) {
-		return eligible(supervisor) && FacilityLedger.get(server).begin(supervisor.getUUID(), facility, target);
+		return eligible(supervisor) && FacilityLedger.get(server).begin(supervisor.getUUID(), facility, target, server.overworld().getGameTime());
 	}
 
 	@Override
@@ -77,6 +78,12 @@ final class StandaloneFacilities implements FacilityService {
 	public Optional<WorkProgram> program(Identifier species) {
 		requireServerThread();
 		return Optional.ofNullable(WorkPrograms.current(server).get(species));
+	}
+
+	@Override
+	public Optional<ToolProgram> tool(Identifier species) {
+		requireServerThread();
+		return Optional.ofNullable(ToolPrograms.current(server).get(species));
 	}
 
 	@Override
@@ -109,7 +116,9 @@ final class StandaloneFacilities implements FacilityService {
 	public boolean unlock(ServerPlayer supervisor, UUID facility, Identifier species, Identifier stage) {
 		if (!eligible(supervisor)) return false;
 		var program = WorkPrograms.current(server).get(species);
-		return program != null && FacilityLedger.get(server).unlock(supervisor.getUUID(), facility, species, program, stage);
+		var ledger = FacilityLedger.get(server);
+		if (program != null) return ledger.unlock(supervisor.getUUID(), facility, species, program, stage);
+		return tool(species).filter(rule -> ledger.unlock(supervisor.getUUID(), facility, species, rule.stages(), stage)).isPresent();
 	}
 
 	@Override
@@ -139,6 +148,7 @@ final class StandaloneFacilities implements FacilityService {
 	static void tick(ServerTickEvent.Post event) {
 		var server = event.getServer();
 		var programs = WorkPrograms.current(server);
+		ToolPrograms.current(server).tick(server);
 		if (server.getTickCount() % 200 == 0) {
 			programs.dialogs.expire(server.getTickCount());
 			programs.conductor.expire(server.getTickCount());
@@ -161,6 +171,7 @@ final class StandaloneFacilities implements FacilityService {
 				var status = session.site instanceof StationWork station
 						? station.validate(worker, assignment.unit(), assignment.claimVersion(), session.finishing(speed))
 						: Objects.requireNonNull(session.site.validate(worker, assignment.unit(), assignment.claimVersion()));
+				if (status == SiteStatus.ACTIVE && session.site instanceof StationWork) ledger.clearDeadline(assignment.facility(), assignment.unit());
 				boolean completed = queue.tick(ledger, session, status, speed,
 						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom(), worker);
 				if (session.site instanceof StationWork && worker instanceof ServerPlayer player) {

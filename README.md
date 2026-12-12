@@ -1,6 +1,6 @@
 # Containment · 收容
 
-Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.2`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
+Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.3`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
 
 内置内容由已安装的 Mod 提供。没有异想体时不生成替代档案；第三方仍可提交自己的工作上下文。Java API 与数据包走相同的服务端结算。不会因为可选物品不存在而创建空气物品或扣除代价。
 
@@ -48,9 +48,23 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 
 ## 工作风险
 
+开班 2400 刻后，首个满足条件的已加载计数型核心进入 1200 刻融毁倒计时。每个设施每 2400 刻最多新增一次。倒计时随账本保存，正式工作时解除。到期后在房间和标本可验证时扣一次计数。回溯之钟每隔 200 刻可充一次，满三次后再次使用可清除本设施尚未到期的融毁。
+
 独立站点的方案可选 `"risk":{"counter":3,"escapable":true,"retaliation":{"erosion":3.5}}`。省略时不反击且不出逃。未防护的负箱触发 `WorkIncidentEvent.Retaliation`，Java 监听器可取消默认反击。物理扣生命，精神扣理智，侵蚀同时扣生命和理智，灵魂扣灵魂值。承伤读取光之种属性。独立版理智和灵魂保存在工作者身上，每 20 刻恢复 1 点，超额伤害扣生命；未接入旧宿主的恢复系统。死亡取消本次结算。
 
 负箱多于正箱的有效结算使计数减少 1。解除再登记不能刷回剩余计数。可出逃标本归零时解除登记、打开最近的气密门并发送 `WorkIncidentEvent`；重新关门收容后再登记可撤销追击。第三方 `FacilityService.Site` 自行实现标本及风险处理，不自动向任意 Java 工作者施加反击。
+
+## 工具与观察
+
+工具按实体 ID 登记，开班后在终端操作。`data/example/containment/tool_programs/orchid.json` 示例：
+
+```json
+{"mode":"BORROWED","duration_ticks":1200,"heal":2,"research_stages":[{"id":"example:usage","points":1}]}
+```
+
+`INSTANT` 时限必须为 0。`CHANNELLED` 和 `BORROWED` 必须指定正时限，在到期前再次操作终端归还。驻留须在房内，可在室内另设终端。借用状态由服务端记录，不发可转移的物品。正常完成才治疗、增加观察，每种工具每个设施最多两点，消费后不重置。工具不产箱；转化工具仅在实际消耗生命或吸收值时增加能源。断线、换班、重载、核心或标本失效均可中断使用。
+
+通过光之种的 `GatherToolProgramsEvent` 发布方案和按使用模式注册的 Java 效果。数据包可用 `effect` 引用注册 ID，例如 `lobecorp:research_notes`。未知效果或使用模式不匹配时方案不可用。`enabled: false` 关闭同 ID 的默认方案。常规工作与工具不得共用同一个实体 ID，冲突时终端优先常规工作。
 
 ## 工作奖励
 

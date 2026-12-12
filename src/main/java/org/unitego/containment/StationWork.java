@@ -43,7 +43,10 @@ final class StationWork implements FacilityService.Site {
 		var subject = specimen(level);
 		if (node == null || subject == null || node.version() != session.assignment.claimVersion()
 				|| !node.decreaseCounter(subject, risk)) return;
-		var door = gate(subject.position());
+		breach(level, gate(subject.position()), subject, supervisor);
+	}
+
+	static void breach(ServerLevel level, BlockPos door, LivingEntity subject, UUID supervisor) {
 		var state = level.getBlockState(door);
 		if (state.is(FacilityBlocks.DOOR.get())) {
 			FacilityBlocks.DOOR.get().setOpen(null, level, state, door, true);

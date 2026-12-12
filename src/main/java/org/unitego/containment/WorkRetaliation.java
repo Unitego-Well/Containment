@@ -23,7 +23,9 @@ final class WorkRetaliation {
 		var context = new WorkContext(level, worker, job.supervisor, assignment.species(), assignment.workType(),
 				job.positive(), job.program.boxes());
 		var event = NeoForge.EVENT_BUS.post(new WorkIncidentEvent.Retaliation(context, subject, risk));
-		if (!event.isCanceled() && worker.isAlive() && !job.retired()) hurt(level, worker, subject, risk);
+		if (!event.isCanceled() && worker.isAlive() && !job.retired()) {
+			hurt(level, ToolEffects.recipient(worker, assignment.facility()), subject, risk);
+		}
 		return worker.isAlive() && !job.retired() && site.validate(worker, assignment.unit(), assignment.claimVersion()) == SiteStatus.ACTIVE;
 	}
 

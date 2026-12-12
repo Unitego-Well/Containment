@@ -39,6 +39,31 @@ class FacilityLedgerTest {
 	}
 
 	@Test
+	void spendingResearchNeverResetsObservationLimitAndRewindSkipsExpiredDeadlines() {
+		assertTrue(ledger.begin(owner, facility, 16, 100));
+		assertTrue(ledger.observe(owner, facility, SPECIES));
+		assertTrue(ledger.unlock(owner, facility, SPECIES, List.of(new WorkProgram.Stage(FIRST, 1, List.of())), FIRST));
+		assertTrue(ledger.observe(owner, facility, SPECIES));
+		assertFalse(ledger.schedule(facility, unit, 2499));
+		assertTrue(ledger.schedule(facility, unit, 2500));
+		var other = UUID.randomUUID();
+		assertFalse(ledger.schedule(facility, other, 2500));
+		assertTrue(ledger.schedule(facility, other, 4900));
+		var nbt = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, nbt).getOrThrow();
+		assertFalse(restored.observe(owner, facility, SPECIES));
+		assertEquals(1, restored.progress(owner, facility, SPECIES).orElseThrow().researchPoints());
+		assertEquals(0, restored.progress(owner, facility, SPECIES).orElseThrow().pendingEnergy());
+		assertFalse(restored.rewind(UUID.randomUUID(), facility, 5000));
+		assertTrue(restored.rewind(owner, facility, 5000));
+		assertEquals(3700, restored.deadline(facility, unit));
+		assertEquals(0, restored.deadline(facility, other));
+		assertFalse(restored.rewind(owner, facility, 5000));
+		assertTrue(restored.terminate(owner, facility, 0));
+		assertEquals(0, restored.deadline(facility, unit));
+	}
+
+	@Test
 	void opportunitiesRespectBeatWidthAndSpeedChanges() {
 		var clock = new WorkClock(280);
 		var beat = Identifier.parse("lobecorp:attachment");

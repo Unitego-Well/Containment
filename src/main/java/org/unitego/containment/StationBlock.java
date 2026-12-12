@@ -13,6 +13,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -45,6 +47,12 @@ final class StationBlock extends BaseEntityBlock {
 
 	@Override
 	public BlockEntity newBlockEntity(BlockPos pos, BlockState state) { return new StationNode(pos, state); }
+
+	@Override
+	public <Node extends BlockEntity> BlockEntityTicker<Node> getTicker(Level level, BlockState state, BlockEntityType<Node> type) {
+		if (level.isClientSide() || kind != Kind.CORE) return null;
+		return createTickerHelper(type, FacilityBlocks.CORE_ENTITY.get(), (world, position, block, node) -> node.tickCore());
+	}
 
 	@Override
 	public void setPlacedBy(Level level, BlockPos pos, BlockState state, LivingEntity placer, ItemStack stack) {
