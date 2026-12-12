@@ -1,6 +1,11 @@
 {
   "values": [
     "lobecorp:containment_core",
-    "lobecorp:airtight_door"
+    "lobecorp:airtight_door",
+    "lobecorp:heavy_blast_door",
+    "lobecorp:qliphoth_energy_gate",
+    "lobecorp:containment_gate_part",
+    "lobecorp:qliphoth_suppressor",
+    "lobecorp:blast_observation_window"
   ]
 }

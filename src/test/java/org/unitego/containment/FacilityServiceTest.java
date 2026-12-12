@@ -53,6 +53,7 @@ import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
+import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -579,6 +580,66 @@ class FacilityServiceTest {
 			advance(1);
 			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void fullGateUsesOneAnchorAndFailsClosedWhenAnyPartIsMissing() {
+			for (var facing : Direction.Plane.HORIZONTAL) {
+				for (int index = 1; index < 6; index++) {
+					assertEquals(DOOR, GatePart.anchor(SecurityGate.cell(DOOR, facing, index), SecurityGate.part(facing, index)));
+				}
+			}
+			var facing = Direction.SOUTH;
+			var gate = FacilityBlocks.ENERGY.get().defaultBlockState().setValue(SecurityGate.LARGE, true)
+					.setValue(DoorBlock.FACING, facing).setValue(DoorBlock.OPEN, false);
+			blocks.put(DOOR, gate);
+			for (int index = 1; index < 6; index++) {
+				var pos = SecurityGate.cell(DOOR, facing, index);
+				blocks.put(pos, SecurityGate.part(facing, index));
+				blocks.put(pos.north(), Blocks.AIR.defaultBlockState());
+			}
+			core = place(FacilityBlocks.CORE.get(), new BlockPos(0, 1, 3));
+			var side = core.getBlockState().setValue(DoorBlock.FACING, Direction.EAST);
+			blocks.put(core.getBlockPos(), side);
+			core.setBlockState(side);
+			var room = FacilityRoom.scan(level, core);
+			assertNotNull(room);
+			assertFalse(room.energized(level));
+			when(level.hasNeighborSignal(DOOR.above(2))).thenReturn(true);
+			assertTrue(room.energized(level));
+			when(specimen.level()).thenReturn(level);
+			assertTrue(core.register(level, service));
+			assertTrue(ContainmentField.blocks(specimen, Level.OVERWORLD, OUTSIDE));
+			assertFalse(ContainmentField.blocks(specimen, Level.OVERWORLD, INSIDE));
+			assertTrue(ContainmentField.blocks(specimen, Level.NETHER, INSIDE));
+			blocks.remove(SecurityGate.cell(DOOR, facing, 5));
+			assertNull(FacilityRoom.scan(level, core));
+			assertFalse(ContainmentField.blocks(specimen, Level.NETHER, INSIDE));
+		}
+
+		@Test
+		void suppressorCooldownIsSharedSavedAndRequiresPower() {
+			var suppressor = new BlockPos(3, 1, 6);
+			blocks.put(suppressor, FacilityBlocks.SUPPRESSOR.get().defaultBlockState());
+			var room = FacilityRoom.scan(level, core);
+			assertNotNull(room);
+			assertEquals(0.3, room.stability(level, 5), 0.001);
+			assertTrue(ObservationWindow.allows(INSIDE.getCenter(), DOOR, Direction.SOUTH));
+			assertFalse(ObservationWindow.allows(OUTSIDE.getCenter(), DOOR, Direction.SOUTH));
+			assertTrue(core.register(level, service));
+			var risk = new WorkRisk(1, true, Map.of());
+			when(level.hasNeighborSignal(suppressor)).thenReturn(true);
+			assertFalse(core.decreaseCounter(specimen, risk, room));
+			var tag = core.saveWithoutMetadata(RegistryAccess.EMPTY);
+			core.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, tag));
+			when(level.getGameTime()).thenReturn(199L);
+			assertTrue(core.decreaseCounter(specimen, risk, room));
+			assertTrue(core.register(level, service));
+			when(level.getGameTime()).thenReturn(200L);
+			assertFalse(core.decreaseCounter(specimen, risk, room));
+			when(level.getGameTime()).thenReturn(400L);
+			when(level.hasNeighborSignal(suppressor)).thenReturn(false);
+			assertTrue(core.decreaseCounter(specimen, risk, room));
 		}
 
 		@Test

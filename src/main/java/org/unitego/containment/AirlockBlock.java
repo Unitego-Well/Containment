@@ -23,7 +23,7 @@ import net.minecraft.world.phys.BlockHitResult;
 
 import java.util.Locale;
 
-final class AirlockBlock extends DoorBlock {
+class AirlockBlock extends DoorBlock {
 	enum Lamp implements StringRepresentable {
 		STANDBY(4), WORKING(7), ALERT(10);
 		final int light;
@@ -39,7 +39,7 @@ final class AirlockBlock extends DoorBlock {
 		registerDefaultState(defaultBlockState().setValue(LAMP, Lamp.STANDBY));
 	}
 
-	@Override public MapCodec<AirlockBlock> codec() { return CODEC; }
+	@Override public MapCodec<? extends AirlockBlock> codec() { return CODEC; }
 	@Override
 	public BlockState getStateForPlacement(BlockPlaceContext context) {
 		var state = super.getStateForPlacement(context);
@@ -57,11 +57,10 @@ final class AirlockBlock extends DoorBlock {
 		if (level instanceof ServerLevel server && !player.isSpectator()) {
 			var lower = state.getValue(HALF) == DoubleBlockHalf.LOWER ? pos : pos.below();
 			var base = server.getBlockState(lower);
-			if (!base.is(this) || !server.getBlockState(lower.above()).is(this)) return InteractionResult.FAIL;
+			if (!base.is(this) || !complete(server, lower, base)) return InteractionResult.FAIL;
 			if (isOpen(base)) closeWhenClear(server, lower, base);
 			else {
-				setOpen(null, server, base, lower, true);
-				server.scheduleTick(lower, this, 20);
+				if (!openFor(server, lower, base, 20)) return InteractionResult.FAIL;
 			}
 		}
 		return InteractionResult.SUCCESS;
@@ -72,8 +71,24 @@ final class AirlockBlock extends DoorBlock {
 		if (isOpen(state)) closeWhenClear(level, pos, state);
 	}
 
+	boolean complete(ServerLevel level, BlockPos lower, BlockState state) {
+		var top = level.getBlockState(lower.above());
+		return state.getValue(HALF) == DoubleBlockHalf.LOWER && top.is(this) && top.getValue(HALF) == DoubleBlockHalf.UPPER
+				&& top.getValue(FACING) == state.getValue(FACING) && top.getValue(OPEN) == state.getValue(OPEN)
+				&& top.getValue(HINGE) == state.getValue(HINGE);
+	}
+
+	boolean openFor(ServerLevel level, BlockPos lower, BlockState state, int duration) {
+		if (!complete(level, lower, state)) return false;
+		setOpen(null, level, state, lower, true);
+		level.scheduleTick(lower, this, duration);
+		return true;
+	}
+
+	AABB occupancy(BlockPos lower, BlockState state) { return new AABB(lower).minmax(new AABB(lower.above())); }
+
 	private void closeWhenClear(ServerLevel level, BlockPos lower, BlockState state) {
-		var bounds = new AABB(lower).minmax(new AABB(lower.above()));
+		var bounds = occupancy(lower, state);
 		if (level.getEntitiesOfClass(LivingEntity.class, bounds, entity -> !entity.isSpectator()).isEmpty()) {
 			setOpen(null, level, state, lower, false);
 		} else {

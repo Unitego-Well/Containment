@@ -1,5 +1,7 @@
 {
   "values": [
-    "lobecorp:airtight_door"
+    "lobecorp:airtight_door",
+    "lobecorp:heavy_blast_door",
+    "lobecorp:qliphoth_energy_gate"
   ]
 }

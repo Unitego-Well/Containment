@@ -42,16 +42,13 @@ final class StationWork implements FacilityService.Site {
 		var node = core.resolve(level, supervisor);
 		var subject = specimen(level);
 		if (node == null || subject == null || node.version() != session.assignment.claimVersion()
-				|| !node.decreaseCounter(subject, risk)) return;
+				|| !node.decreaseCounter(subject, risk, room)) return;
 		breach(level, gate(subject.position()), subject, supervisor);
 	}
 
 	static void breach(ServerLevel level, BlockPos door, LivingEntity subject, UUID supervisor) {
 		var state = level.getBlockState(door);
-		if (state.is(FacilityBlocks.DOOR.get())) {
-			FacilityBlocks.DOOR.get().setOpen(null, level, state, door, true);
-			level.scheduleTick(door, FacilityBlocks.DOOR.get(), 100);
-		}
+		if (state.getBlock() instanceof AirlockBlock airlock) airlock.openFor(level, door, state, 100);
 		NeoForge.EVENT_BUS.post(new WorkIncidentEvent(subject, true));
 		var owner = level.getServer().getPlayerList().getPlayer(supervisor);
 		if (owner != null) StationDialogs.notify(owner, "breach");

@@ -23,6 +23,9 @@ final class FacilityRoom {
 	private static final Direction[] DIRECTIONS = Direction.values();
 	private final Set<BlockPos> interior = new HashSet<>();
 	private final Set<BlockPos> doors = new HashSet<>();
+	private final Set<BlockPos> doorParts = new HashSet<>();
+	private final Set<BlockPos> suppressors = new HashSet<>();
+	private double strength = 5;
 	private final Map<BlockPos, BlockState> structure = new HashMap<>();
 	private final Map<Long, BlockPos> chunks = new HashMap<>();
 	private AABB bounds;
@@ -58,11 +61,32 @@ final class FacilityRoom {
 	}
 
 	boolean doorsChanged(ServerLevel level) {
+		for (var part : doorParts) if (level.getBlockState(part) != structure.get(part)) return true;
+		return false;
+	}
+
+	boolean energized(ServerLevel level) {
+		if (open()) return false;
 		for (var door : doors) {
-			var upper = door.above();
-			if (level.getBlockState(door) != structure.get(door) || level.getBlockState(upper) != structure.get(upper)) return true;
+			var state = structure.get(door);
+			if (state.getBlock() instanceof SecurityGate gate && gate.field(level, door, state)) return true;
 		}
 		return false;
+	}
+
+	boolean poweredSuppressor(ServerLevel level) {
+		for (var pos : suppressors) if (level.isLoaded(pos) && level.hasNeighborSignal(pos)) return true;
+		return false;
+	}
+
+	double stability(ServerLevel level, int rating) {
+		double minimum = strength;
+		for (var door : doors) {
+			var state = structure.get(door);
+			int grade = state.getBlock() instanceof SecurityGate gate ? (gate.field(level, door, state) ? 5 : 4) : 2;
+			minimum = Math.min(minimum, grade);
+		}
+		return open() ? 0 : Math.clamp(minimum / rating, 0, 1);
 	}
 
 	boolean open() {
@@ -81,11 +105,23 @@ final class FacilityRoom {
 			var pos = frontier.removeFirst();
 			var state = room.sample(level, pos);
 			if (state == null) return null;
-			if (state.is(FacilityBlocks.DOOR.get())) {
-				room.doors.add(state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER ? pos : pos.below());
+			if (state.getBlock() instanceof GatePart) {
+				room.doors.add(GatePart.anchor(pos, state));
+				room.doorParts.add(pos);
 				continue;
 			}
-			if (solid(state, pos)) continue;
+			if (state.getBlock() instanceof AirlockBlock) {
+				room.doors.add(state.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER ? pos : pos.below());
+				room.doorParts.add(pos);
+				continue;
+			}
+			if (solid(state, pos)) {
+				if (state.is(FacilityBlocks.SUPPRESSOR.get())) room.suppressors.add(pos);
+				var hardness = state.getDestroySpeed(EmptyBlockGetter.INSTANCE, pos);
+				if (hardness >= 0) room.strength = Math.min(room.strength, hardness);
+				room.strength = Math.min(room.strength, state.getBlock().getExplosionResistance() / 2);
+				continue;
+			}
 			room.interior.add(pos);
 			room.bounds = room.bounds == null ? new AABB(pos) : room.bounds.minmax(new AABB(pos));
 			if (room.bounds.getXsize() > 15 || room.bounds.getZsize() > 15 || room.bounds.getYsize() > 10) return null;
@@ -115,14 +151,12 @@ final class FacilityRoom {
 
 	private boolean passage(ServerLevel level, BlockPos lower) {
 		var base = structure.get(lower);
-		var top = structure.get(lower.above());
-		if (base == null || top == null || !base.is(FacilityBlocks.DOOR.get()) || !top.is(FacilityBlocks.DOOR.get())
-				|| base.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER || top.getValue(DoorBlock.HALF) != DoubleBlockHalf.UPPER
-				|| base.getValue(DoorBlock.FACING) != top.getValue(DoorBlock.FACING)
-				|| base.getValue(DoorBlock.HINGE) != top.getValue(DoorBlock.HINGE)
-				|| base.getValue(DoorBlock.OPEN) != top.getValue(DoorBlock.OPEN)) return false;
+		if (base == null || !(base.getBlock() instanceof AirlockBlock door) || !door.complete(level, lower, base)) return false;
 		var facing = base.getValue(DoorBlock.FACING);
-		for (var part : new BlockPos[]{lower, lower.above()}) {
+		int parts = door instanceof SecurityGate && base.getValue(SecurityGate.LARGE) ? 6 : 2;
+		for (int index = 0; index < parts; index++) {
+			var part = SecurityGate.cell(lower, facing, index);
+			if (!doorParts.contains(part)) return false;
 			var outside = part.relative(facing.getOpposite());
 			if (!inside(part.relative(facing)) || inside(outside)) return false;
 			var exterior = sample(level, outside);

@@ -56,6 +56,7 @@ final class StationNode extends BlockEntity {
 	private Link destination;
 	private Claim claim;
 	private int counter = -1;
+	private long suppressionUntil;
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -133,6 +134,7 @@ final class StationNode extends BlockEntity {
 		if (candidates.size() != 1) return false;
 		var specimen = candidates.getFirst();
 		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
+		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
 		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
@@ -147,14 +149,20 @@ final class StationNode extends BlockEntity {
 		return service.program(species).isPresent() || service.tool(species).isPresent();
 	}
 
-	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk) {
+	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room) {
 		if (risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
+		if (level instanceof ServerLevel world && world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
+			suppressionUntil = world.getGameTime() + 200;
+			setChanged();
+			return false;
+		}
 		counter = (counter <= 0 ? risk.counter() : Math.min(counter, risk.counter())) - 1;
 		if (counter > 0) specimen.getPersistentData().putInt("containment:counter", counter);
 		else {
 			specimen.getPersistentData().remove("containment:counter");
 			counter = risk.counter();
 			if (risk.escapable()) {
+				specimen.getPersistentData().remove("containment:core");
 				claim = null;
 				version++;
 			}
@@ -165,6 +173,10 @@ final class StationNode extends BlockEntity {
 
 	boolean release(ServerPlayer player, FacilityService service) {
 		if (claim == null) return false;
+		var specimen = player.level().getEntity(claim.entity());
+		if (specimen != null && specimen.getPersistentData().read("containment:core", Link.CODEC).filter(link()::equals).isPresent()) {
+			specimen.getPersistentData().remove("containment:core");
+		}
 		FacilityLedger.get(player.level().getServer()).clearDeadline(facility, unit);
 		service.cancel(player, facility, unit);
 		claim = null;
@@ -195,7 +207,7 @@ final class StationNode extends BlockEntity {
 			var room = FacilityRoom.scan(world, this);
 			if (room == null || !claim.present(world, room)) return;
 			ledger.clearDeadline(facility, unit);
-			if (decreaseCounter(subject, program.risk())) {
+			if (decreaseCounter(subject, program.risk(), room)) {
 				programs.queue.cancel(owner, facility, unit);
 				StationWork.breach(world, room.nearestDoor(subject.position()), subject, owner);
 			}
@@ -211,6 +223,7 @@ final class StationNode extends BlockEntity {
 		output.storeNullable("destination", Link.CODEC, destination);
 		output.storeNullable("specimen", Claim.CODEC, claim);
 		output.putInt("counter", counter);
+		output.putLong("suppression_until", suppressionUntil);
 		output.putLong("revision", version);
 	}
 
@@ -223,6 +236,7 @@ final class StationNode extends BlockEntity {
 		destination = input.read("destination", Link.CODEC).orElse(null);
 		claim = input.read("specimen", Claim.CODEC).orElse(null);
 		counter = input.getIntOr("counter", -1);
+		suppressionUntil = input.getLongOr("suppression_until", 0);
 		version = input.getLongOr("revision", 0);
 	}
 }

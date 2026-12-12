@@ -8,7 +8,6 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -93,7 +92,7 @@ final class WorkOpportunity {
 		var focus = INSIGHT.equals(type) ? cue.focus().getCenter() : subject.getEyePosition();
 		var eye = player.getEyePosition();
 		if (!ATTACHMENT.equals(type) && player.getViewVector(1).dot(focus.subtract(eye).normalize()) < 0.93) return false;
-		return player.level().clip(new ClipContext(eye, focus, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
+		return player.level().clip(ObservationWindow.sight(eye, focus))
 				.getType() == HitResult.Type.MISS;
 	}
 }

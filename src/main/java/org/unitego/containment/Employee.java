@@ -55,7 +55,7 @@ public final class Employee extends PathfinderMob {
 	protected void customServerAiStep(ServerLevel level) {
 		super.customServerAiStep(level);
 		if (gate == null || tickCount % 5 != 0) return;
-		if (!level.isLoaded(gate) || !level.getBlockState(gate).is(FacilityBlocks.DOOR.get())) {
+		if (!level.isLoaded(gate) || !(level.getBlockState(gate).getBlock() instanceof AirlockBlock airlock)) {
 			finish();
 			return;
 		}
@@ -75,8 +75,7 @@ public final class Employee extends PathfinderMob {
 			return;
 		}
 		if (gate.closerToCenterThan(position(), 2.5) && !door.getValue(DoorBlock.OPEN)) {
-			FacilityBlocks.DOOR.get().setOpen(null, level, door, gate, true);
-			level.scheduleTick(gate, FacilityBlocks.DOOR.get(), 20);
+			if (!airlock.openFor(level, gate, door, 20)) return;
 		}
 		var target = level.getBlockState(gate).getValue(DoorBlock.OPEN) ? destination : gate.relative(direction.getOpposite());
 		if (level.isLoaded(target) && (getNavigation().isDone() || tickCount % 20 == 0)) {

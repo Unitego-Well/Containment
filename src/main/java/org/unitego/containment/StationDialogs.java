@@ -153,6 +153,10 @@ final class StationDialogs {
 			} else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
 			switch (kind) {
 				case CORE -> {
+					var room = FacilityRoom.scan(actor.level(), core);
+					int rating = service.program(species).map(rule -> rule.risk().rating()).orElse(1);
+					if (room == null) line(text("unsealed"));
+					else line(text("stability", Math.round(100 * room.stability(actor.level(), rating)), rating));
 					if (core.claim() == null) choices.add(new Choice(text("register"), (player, api, node, input) -> {
 						if (!node.register(player.level(), api)) return false;
 						StationDialogs.notify(player, "registered");
