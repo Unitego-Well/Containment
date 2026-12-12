@@ -1,6 +1,6 @@
 # Containment · 收容
 
-Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.4`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
+Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.5`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
 
 内置内容由已安装的 Mod 提供。没有异想体时不生成替代档案；第三方仍可提交自己的工作上下文。Java API 与数据包走相同的服务端结算。不会因为可选物品不存在而创建空气物品或扣除代价。
 
