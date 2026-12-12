@@ -583,6 +583,29 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void frameControllerRequiresAnIntactBoundDoorAndTracksItsPhysicalState() {
+			var position = DOOR.east();
+			var control = FacilityBlocks.FRAME.get().defaultBlockState().setValue(FrameControl.NODE, true)
+					.setValue(DoorBlock.FACING, Direction.SOUTH);
+			blocks.put(position, control);
+			var access = new DoorAccess(position, control);
+			access.setLevel(level);
+			doReturn(access).when(level).getBlockEntity(position);
+			var base = Blocks.IRON_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH);
+			blocks.put(DOOR, base);
+			blocks.put(DOOR.above(), base.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			assertNull(FacilityRoom.scan(level, core));
+			assertTrue(access.bindFrame(player));
+			assertFalse(FacilityRoom.scan(level, core).open());
+			blocks.put(DOOR, base.setValue(DoorBlock.OPEN, true));
+			assertNull(FacilityRoom.scan(level, core));
+			blocks.put(DOOR.above(), blocks.get(DOOR.above()).setValue(DoorBlock.OPEN, true));
+			assertTrue(FacilityRoom.scan(level, core).open());
+			blocks.remove(DOOR);
+			assertNull(FacilityRoom.scan(level, core));
+		}
+
+		@Test
 		void interlockChecksBothDoorIdentitiesAndNeverReadsAnUnloadedPartner() {
 			var outer = DOOR.north(3);
 			var innerAccess = new DoorAccess(DOOR, blocks.get(DOOR));

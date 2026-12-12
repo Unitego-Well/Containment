@@ -9,6 +9,8 @@
   "block.lobecorp.qliphoth_suppressor": "逆卡巴拉抑止器",
   "block.lobecorp.blast_observation_window": "单向防爆观测窗",
   "block.lobecorp.containment_gate_part": "收容门组件",
+  "block.lobecorp.custom_door_node": "自定义门控节点",
+  "block.lobecorp.containment_alarm_lamp": "收容警报灯",
   "screen.lobecorp.containment.instinct": "本能",
   "screen.lobecorp.containment.insight": "洞察",
   "screen.lobecorp.containment.attachment": "沟通",

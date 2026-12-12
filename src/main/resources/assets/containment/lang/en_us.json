@@ -9,6 +9,8 @@
   "block.lobecorp.qliphoth_suppressor": "Qliphoth Suppressor",
   "block.lobecorp.blast_observation_window": "One-Way Blast Observation Window",
   "block.lobecorp.containment_gate_part": "Containment Gate Part",
+  "block.lobecorp.custom_door_node": "Custom Door Node",
+  "block.lobecorp.containment_alarm_lamp": "Containment Alarm Lamp",
   "screen.lobecorp.containment.instinct": "Instinct",
   "screen.lobecorp.containment.insight": "Insight",
   "screen.lobecorp.containment.attachment": "Attachment",

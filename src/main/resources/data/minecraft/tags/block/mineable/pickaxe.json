@@ -4,8 +4,10 @@
     "lobecorp:airtight_door",
     "lobecorp:heavy_blast_door",
     "lobecorp:qliphoth_energy_gate",
+    "lobecorp:custom_door_node",
     "lobecorp:containment_gate_part",
     "lobecorp:qliphoth_suppressor",
-    "lobecorp:blast_observation_window"
+    "lobecorp:blast_observation_window",
+    "lobecorp:containment_alarm_lamp"
   ]
 }

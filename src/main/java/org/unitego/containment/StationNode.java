@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
@@ -57,6 +58,7 @@ final class StationNode extends BlockEntity {
 	private Claim claim;
 	private int counter = -1;
 	private long suppressionUntil;
+	private boolean alarm;
 	private long version;
 
 	StationNode(BlockPos pos, BlockState state) {
@@ -137,6 +139,7 @@ final class StationNode extends BlockEntity {
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
+		alarm = false;
 		if (counter > 0) counter = Math.clamp(specimen.getPersistentData().getIntOr("containment:counter", counter), 1, counter);
 		version++;
 		setChanged();
@@ -162,6 +165,7 @@ final class StationNode extends BlockEntity {
 			specimen.getPersistentData().remove("containment:counter");
 			counter = risk.counter();
 			if (risk.escapable()) {
+				alarm = true;
 				specimen.getPersistentData().remove("containment:core");
 				claim = null;
 				version++;
@@ -183,6 +187,15 @@ final class StationNode extends BlockEntity {
 		version++;
 		setChanged();
 		return true;
+	}
+
+	void tickAlarm() {
+		if (destination == null || owner == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
+		var node = destination.resolve(world, owner);
+		boolean lit = node != null && (node.alarm || FacilityLedger.get(world.getServer()).deadline(node.facility, node.unit) > 0);
+		if (getBlockState().getValue(AlarmBlock.LIT) != lit) {
+			world.setBlock(worldPosition, getBlockState().setValue(AlarmBlock.LIT, lit), Block.UPDATE_ALL);
+		}
 	}
 
 	void tickCore() {
@@ -224,6 +237,7 @@ final class StationNode extends BlockEntity {
 		output.storeNullable("specimen", Claim.CODEC, claim);
 		output.putInt("counter", counter);
 		output.putLong("suppression_until", suppressionUntil);
+		output.putBoolean("alarm", alarm);
 		output.putLong("revision", version);
 	}
 
@@ -237,6 +251,7 @@ final class StationNode extends BlockEntity {
 		claim = input.read("specimen", Claim.CODEC).orElse(null);
 		counter = input.getIntOr("counter", -1);
 		suppressionUntil = input.getLongOr("suppression_until", 0);
+		alarm = input.getBooleanOr("alarm", false);
 		version = input.getLongOr("revision", 0);
 	}
 }

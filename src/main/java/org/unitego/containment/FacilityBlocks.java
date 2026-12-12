@@ -41,6 +41,10 @@ final class FacilityBlocks {
 			properties -> properties.strength(8, 16).noOcclusion().noLootTable().pushReaction(PushReaction.BLOCK));
 	static final DeferredBlock<Block> SUPPRESSOR = utility("qliphoth_suppressor", Block::new, false);
 	static final DeferredBlock<ObservationWindow> WINDOW = utility("blast_observation_window", ObservationWindow::new, true);
+	static final DeferredBlock<FrameControl> FRAME = utility("custom_door_node", FrameControl::new, true);
+	static final DeferredBlock<AlarmBlock> ALARM = BLOCKS.registerBlock("containment_alarm_lamp", AlarmBlock::new,
+			properties -> properties.strength(3, 8).pushReaction(PushReaction.BLOCK).lightLevel(state -> state.getValue(AlarmBlock.LIT) ? 15 : 0));
+	static final DeferredItem<BlockItem> ALARM_ITEM = ITEMS.registerSimpleBlockItem(ALARM);
 	static final DeferredItem<Item> LINKER = ITEMS.registerItem("facility_linker", Item::new, properties -> properties.stacksTo(1));
 	static final DeferredHolder<DataComponentType<?>, DataComponentType<StationNode.Link>> LINK = COMPONENTS.register(
 			"facility_linker", () -> DataComponentType.<StationNode.Link>builder().persistent(StationNode.Link.CODEC)
@@ -49,8 +53,10 @@ final class FacilityBlocks {
 			"containment_core", () -> new BlockEntityType<>(StationNode::new, true, CORE.get()));
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DoorAccess>> ACCESS = ENTITIES.register(
 			"door_access", () -> new BlockEntityType<>(DoorAccess::new, true, DOOR.get(), BLAST.get(), ENERGY.get()));
+	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DoorAccess>> FRAME_ENTITY = ENTITIES.register(
+			"custom_door_node", () -> new BlockEntityType<>(DoorAccess::new, true, FRAME.get()));
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationNode>> STATION_ENTITY = ENTITIES.register(
-			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get()));
+			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get(), ALARM.get()));
 
 	private static DeferredBlock<StationBlock> station(String name, StationBlock.Kind kind) {
 		var block = BLOCKS.registerBlock(name, properties -> new StationBlock(properties, kind), properties ->

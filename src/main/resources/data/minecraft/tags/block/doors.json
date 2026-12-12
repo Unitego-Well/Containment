@@ -2,6 +2,7 @@
   "values": [
     "lobecorp:airtight_door",
     "lobecorp:heavy_blast_door",
-    "lobecorp:qliphoth_energy_gate"
+    "lobecorp:qliphoth_energy_gate",
+    "lobecorp:custom_door_node"
   ]
 }

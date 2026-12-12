@@ -68,12 +68,13 @@ public final class Employee extends PathfinderMob {
 		}
 		var door = level.getBlockState(next);
 		var facing = door.getValue(DoorBlock.FACING);
+		var passage = FrameControl.isNode(door) ? FrameControl.frame(next, door) : next;
 		if (!working && ++leaving > 120) {
 			finish();
 			return;
 		}
 		var direction = working ? facing : facing.getOpposite();
-		var destination = next.relative(direction);
+		var destination = passage.relative(direction);
 		if (!level.isLoaded(destination)) return;
 		if (destination.closerToCenterThan(position(), 0.9)) {
 			getNavigation().stop();
@@ -84,7 +85,7 @@ public final class Employee extends PathfinderMob {
 		if (next.closerToCenterThan(position(), 2.5) && !door.getValue(DoorBlock.OPEN)) {
 			if (!airlock.openFor(level, next, door, 20)) return;
 		}
-		var target = level.getBlockState(next).getValue(DoorBlock.OPEN) ? destination : next.relative(direction.getOpposite());
+		var target = level.getBlockState(next).getValue(DoorBlock.OPEN) ? destination : passage.relative(direction.getOpposite());
 		if (level.isLoaded(target) && (getNavigation().isDone() || tickCount % 20 == 0)) {
 			getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1);
 		}

@@ -20,8 +20,8 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.BlockHitResult;
 
-final class StationBlock extends BaseEntityBlock {
-	enum Kind { CORE, TERMINAL, CONSOLE, BENCH }
+class StationBlock extends BaseEntityBlock {
+	enum Kind { CORE, TERMINAL, CONSOLE, BENCH, ALARM }
 
 	final Kind kind;
 	private final MapCodec<StationBlock> codec;
@@ -33,7 +33,7 @@ final class StationBlock extends BaseEntityBlock {
 	}
 
 	@Override
-	protected MapCodec<StationBlock> codec() { return codec; }
+	protected MapCodec<? extends StationBlock> codec() { return codec; }
 
 	@Override
 	protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
@@ -50,7 +50,10 @@ final class StationBlock extends BaseEntityBlock {
 
 	@Override
 	public <Node extends BlockEntity> BlockEntityTicker<Node> getTicker(Level level, BlockState state, BlockEntityType<Node> type) {
-		if (level.isClientSide() || kind != Kind.CORE) return null;
+		if (level.isClientSide()) return null;
+		if (kind == Kind.ALARM) return createTickerHelper(type, FacilityBlocks.STATION_ENTITY.get(),
+				(world, position, block, node) -> node.tickAlarm());
+		if (kind != Kind.CORE) return null;
 		return createTickerHelper(type, FacilityBlocks.CORE_ENTITY.get(), (world, position, block, node) -> node.tickCore());
 	}
 

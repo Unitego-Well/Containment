@@ -13,6 +13,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import org.unitego.containment.StationNode.Link;
 
+import java.util.List;
 import java.util.UUID;
 
 final class DoorAccess extends BlockEntity {
@@ -20,9 +21,21 @@ final class DoorAccess extends BlockEntity {
 	private UUID id = UUID.randomUUID();
 	private Link core;
 	private Link partner;
+	private boolean frameBound;
 
 	DoorAccess(BlockPos pos, BlockState state) {
-		super(FacilityBlocks.ACCESS.get(), pos, state);
+		super(state.getBlock() instanceof FrameControl ? FacilityBlocks.FRAME_ENTITY.get() : FacilityBlocks.ACCESS.get(), pos, state);
+	}
+
+	boolean frameBound() { return frameBound; }
+
+	boolean bindFrame(ServerPlayer player) {
+		if (player.level() != level || player.isSpectator() || !player.isAlive() || owner != null && !owner.equals(player.getUUID())) return false;
+		var first = FrameControl.frame(worldPosition, getBlockState());
+		if (!level.isLoaded(first) || !FrameControl.isFrame(level.getBlockState(first), level.getBlockState(first.above()))) return false;
+		frameBound = true;
+		initialize(player);
+		return true;
 	}
 
 	void initialize(ServerPlayer actor) {
@@ -48,7 +61,8 @@ final class DoorAccess extends BlockEntity {
 		var pos = paired();
 		if (pos == null) return false;
 		var state = world.getBlockState(pos);
-		return state.getBlock() instanceof AirlockBlock gate && !gate.isOpen(state) && gate.complete(world, pos, state);
+		if (!(state.getBlock() instanceof AirlockBlock gate) || gate.isOpen(state) || !gate.complete(world, pos, state)) return false;
+		return !FrameControl.isNode(state) || !world.getBlockState(FrameControl.frame(pos, state)).getValue(DoorBlock.OPEN);
 	}
 
 	boolean permits(ServerPlayer actor) {
@@ -111,6 +125,10 @@ final class DoorAccess extends BlockEntity {
 		id = input.read("door", UUIDUtil.CODEC).orElseGet(UUID::randomUUID);
 		core = input.read("core", Link.CODEC).orElse(null);
 		partner = input.read("partner", Link.CODEC).orElse(null);
+		if (getBlockState().getBlock() instanceof FrameControl) {
+			var first = FrameControl.frame(worldPosition, getBlockState());
+			frameBound = input.read("door_frame", BlockPos.CODEC.listOf()).orElse(List.of()).equals(List.of(first, first.above()));
+		}
 		if (owner == null) core = null;
 	}
 
@@ -120,5 +138,9 @@ final class DoorAccess extends BlockEntity {
 		output.store("door", UUIDUtil.CODEC, id);
 		output.storeNullable("core", Link.CODEC, core);
 		output.storeNullable("partner", Link.CODEC, partner);
+		if (frameBound) {
+			var first = FrameControl.frame(worldPosition, getBlockState());
+			output.store("door_frame", BlockPos.CODEC.listOf(), List.of(first, first.above()));
+		}
 	}
 }
