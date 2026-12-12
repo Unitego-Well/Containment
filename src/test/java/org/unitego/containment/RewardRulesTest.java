@@ -60,8 +60,9 @@ class RewardRulesTest {
 		var gather = new GatherWorkRewardsEvent();
 		var grants = new AtomicInteger();
 		gather.register(RULE, SPECIES, (context, output) -> grants.incrementAndGet());
-		var previous = WorkRewards.compile(gather, Map.of());
-		var reloaded = WorkRewards.compile(gather, Map.of(RULE, reward(0)));
+		var rewards = new WorkRewards(id -> Optional.empty());
+		var previous = rewards.compile(gather, Map.of());
+		var reloaded = rewards.compile(gather, Map.of(RULE, reward(0)));
 		assertTrue(reloaded.isEmpty());
 		previous.get(SPECIES).getFirst().grant(null, stack -> fail());
 		assertEquals(1, grants.get());

@@ -1,0 +1,126 @@
+package org.unitego.containment;
+
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.Level;
+import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
+import org.unitego.seedoflight.api.containment.FacilityService.Site;
+import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
+import org.unitego.seedoflight.api.containment.FacilityService.WorkStatus;
+import org.unitego.seedoflight.api.containment.WorkProgram;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+final class WorkQueue {
+	static final class Session {
+		final UUID supervisor;
+		final UUID worker;
+		final ResourceKey<Level> dimension;
+		final Assignment assignment;
+		final WorkProgram program;
+		final Site site;
+		private final WorkClock clock = new WorkClock(280);
+		private int processed;
+		private int positive;
+		private boolean paused;
+		private boolean retired;
+
+		Session(UUID supervisor, UUID worker, ResourceKey<Level> dimension, Assignment assignment, WorkProgram program, Site site) {
+			this.supervisor = supervisor;
+			this.worker = worker;
+			this.dimension = dimension;
+			this.assignment = assignment;
+			this.program = program;
+			this.site = site;
+		}
+
+		int positive() { return positive; }
+
+		private void advance(double speed, double bonus, RandomSource random) {
+			int duration = Math.clamp(Math.round(280 * (1 - speed / 100)), 200, 360);
+			clock.advance(duration);
+			int due = clock.boxesDue(program.boxes());
+			double chance = Math.clamp(program.preferences().get(assignment.workType()) + bonus / 100, 0, 1);
+			while (processed < due) {
+				if (random.nextDouble() < chance) positive++;
+				processed++;
+			}
+		}
+	}
+
+	private final Map<UUID, Session> units = new HashMap<>();
+	private final Set<UUID> workers = new HashSet<>();
+	private List<Session> snapshot = List.of();
+
+	List<Session> sessions() {
+		if (snapshot.isEmpty() && !units.isEmpty()) snapshot = List.copyOf(units.values());
+		return snapshot;
+	}
+
+	boolean empty() { return units.isEmpty(); }
+
+	boolean current(Session session) { return units.get(session.assignment.unit()) == session; }
+
+	Optional<WorkStatus> status(UUID supervisor, UUID facility, UUID unit) {
+		var session = units.get(unit);
+		if (session == null || !session.supervisor.equals(supervisor) || !session.assignment.facility().equals(facility)) {
+			return Optional.empty();
+		}
+		return Optional.of(new WorkStatus(session.assignment, session.worker, session.positive,
+				session.processed - session.positive, session.program.boxes(), session.paused));
+	}
+
+	boolean start(FacilityLedger ledger, Session session) {
+		var assignment = session.assignment;
+		if (session.retired || !ledger.active(session.supervisor, assignment.facility()) || !session.program.enabled()
+				|| !session.program.preferences().containsKey(assignment.workType())
+				|| units.containsKey(assignment.unit()) || !workers.add(session.worker)) return false;
+		units.put(assignment.unit(), session);
+		snapshot = List.of();
+		return true;
+	}
+
+	boolean cancel(UUID supervisor, UUID facility, UUID unit) {
+		var session = units.get(unit);
+		return session != null && session.supervisor.equals(supervisor) && session.assignment.facility().equals(facility)
+				&& remove(session);
+	}
+
+	void cancelFacility(UUID facility) {
+		for (var session : sessions()) {
+			if (session.assignment.facility().equals(facility)) remove(session);
+		}
+	}
+
+	boolean remove(Session session) {
+		if (!units.remove(session.assignment.unit(), session)) return false;
+		session.retired = true;
+		snapshot = List.of();
+		workers.remove(session.worker);
+		return true;
+	}
+
+	boolean tick(FacilityLedger ledger, Session session, SiteStatus status, double speed, double bonus, RandomSource random) {
+		var assignment = session.assignment;
+		if (!current(session)) return false;
+		if (!ledger.active(session.supervisor, assignment.facility()) || status == SiteStatus.INVALID) {
+			remove(session);
+			return false;
+		}
+		session.paused = status == SiteStatus.PAUSED;
+		if (session.paused) return false;
+		if (status == SiteStatus.ACTIVE) {
+			session.advance(speed, bonus, random);
+			if (session.processed < session.program.boxes()) return false;
+		}
+		if (!remove(session)) return false;
+		boolean settled = ledger.award(session.supervisor, assignment.facility(), assignment.species(), session.program, session.positive);
+		return settled && status == SiteStatus.ACTIVE;
+	}
+}

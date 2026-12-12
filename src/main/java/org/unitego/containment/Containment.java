@@ -6,6 +6,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddServerReloadListenersEvent;
 import org.unitego.containment.conductor.ConductorOrders;
+import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.QueryBlueprintsEvent;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 
@@ -14,7 +15,12 @@ public final class Containment {
 	public static final String ID = "containment";
 
 	public Containment(IEventBus bus) {
-		if (!ModList.get().isLoaded("lobecorp")) ConductorOrders.init(bus);
+		if (!ModList.get().isLoaded("lobecorp")) {
+			ConductorOrders.init(bus);
+			NeoForge.EVENT_BUS.addListener((FacilityService.Lookup event) ->
+					event.provide(new StandaloneFacilities(event.server())));
+			NeoForge.EVENT_BUS.addListener(StandaloneFacilities::tick);
+		}
 		NeoForge.EVENT_BUS.addListener(Containment::reload);
 		NeoForge.EVENT_BUS.addListener(Containment::complete);
 		NeoForge.EVENT_BUS.addListener((QueryBlueprintsEvent event) ->
@@ -22,8 +28,10 @@ public final class Containment {
 	}
 
 	private static void reload(AddServerReloadListenersEvent event) {
-		event.addRetainedListener(WorkRewards.KEY, new WorkRewards());
-		event.addRetainedListener(Blueprints.KEY, new Blueprints());
+		var items = ItemResolver.from(event.getServerResources().getRegistryLookup());
+		event.addRetainedListener(WorkRewards.KEY, new WorkRewards(items));
+		event.addRetainedListener(Blueprints.KEY, new Blueprints(items));
+		event.addRetainedListener(WorkPrograms.KEY, new WorkPrograms());
 	}
 
 	private static void complete(WorkCompletedEvent event) {

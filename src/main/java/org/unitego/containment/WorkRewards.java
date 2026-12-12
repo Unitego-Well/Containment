@@ -1,11 +1,9 @@
 package org.unitego.containment;
 
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.resource.ListenerKey;
 import org.unitego.seedoflight.api.containment.GatherWorkRewardsEvent;
@@ -22,9 +20,11 @@ import java.util.TreeMap;
 final class WorkRewards extends RuleFiles<WorkReward> {
 	static final ListenerKey<WorkRewards> KEY = ListenerKey.create(Identifier.fromNamespaceAndPath(Containment.ID, "work_rewards"));
 	private Map<Identifier, List<Handler>> bySpecies = Map.of();
+	private final ItemResolver items;
 
-	WorkRewards() {
+	WorkRewards(ItemResolver items) {
 		super("work_rewards", WorkReward.CODEC);
+		this.items = items;
 	}
 
 	@Override
@@ -33,7 +33,7 @@ final class WorkRewards extends RuleFiles<WorkReward> {
 		bySpecies = compile(javaRules, data);
 	}
 
-	static Map<Identifier, List<Handler>> compile(GatherWorkRewardsEvent javaRules, Map<Identifier, WorkReward> data) {
+	Map<Identifier, List<Handler>> compile(GatherWorkRewardsEvent javaRules, Map<Identifier, WorkReward> data) {
 		var rules = new HashMap<>(javaRules.defaults());
 		rules.putAll(data);
 		var handlers = new TreeMap<>(javaRules.callbacks());
@@ -42,14 +42,13 @@ final class WorkRewards extends RuleFiles<WorkReward> {
 				handlers.remove(id);
 				return;
 			}
-			var pool = new RewardPool<>(rule, entry -> BuiltInRegistries.ITEM.getOptional(entry.item())
-					.filter(item -> item != Items.AIR).map(item -> {
-						var stack = new ItemStack(item, entry.count());
-						if (stack.getCount() > stack.getMaxStackSize()) {
-							throw new IllegalArgumentException("Stack limit exceeded in " + id + ": " + entry.item());
-						}
-						return stack;
-					}));
+			var pool = new RewardPool<>(rule, entry -> items.resolve(entry.item()).map(item -> {
+				var stack = new ItemStack(item, entry.count());
+				if (stack.getCount() > stack.getMaxStackSize()) {
+					throw new IllegalArgumentException("Stack limit exceeded in " + id + ": " + entry.item());
+				}
+				return stack;
+			}));
 			handlers.put(id, new GatherWorkRewardsEvent.Callback(rule.species(), (context, output) ->
 					pool.draw(context.workType(), context.positiveRatio(), context.worker().getRandom()).ifPresent(output)));
 		});

@@ -1,0 +1,125 @@
+package org.unitego.containment;
+
+import com.mojang.serialization.JsonOps;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.Level;
+import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
+import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
+import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.WorkProgram;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class FacilityLedgerTest {
+	private static final Identifier SPECIES = Identifier.parse("example:creature");
+	private static final Identifier TYPE = Identifier.parse("example:work");
+	private static final Identifier FIRST = Identifier.parse("example:observe");
+	private static final Identifier LAST = Identifier.parse("example:research");
+	private static final Identifier RECIPE = Identifier.parse("example:recipe");
+	private static final WorkProgram PROGRAM = new WorkProgram(10, Map.of(TYPE, 1.0), List.of(
+			new WorkProgram.Stage(FIRST, 5, List.of()), new WorkProgram.Stage(LAST, 25, List.of(RECIPE))), 2, 3, true);
+	private final FacilityLedger ledger = new FacilityLedger();
+	private final UUID owner = UUID.randomUUID();
+	private final UUID facility = ledger.create(owner);
+	private final UUID unit = UUID.randomUUID();
+	private final WorkQueue queue = new WorkQueue();
+	private final RandomSource random = RandomSource.create(7);
+
+	private WorkQueue.Session session(UUID worker, UUID target) {
+		return new WorkQueue.Session(owner, worker, Level.OVERWORLD, new Assignment(facility, target, 1, SPECIES, TYPE),
+				PROGRAM, (entity, id, claim) -> SiteStatus.ACTIVE);
+	}
+
+	@Test
+	void preservesEnergyAndOrderedResearchAcrossNbtReload() {
+		var stranger = UUID.randomUUID();
+		assertFalse(ledger.begin(stranger, facility, 1));
+		assertFalse(ledger.begin(owner, facility, 0));
+		assertTrue(ledger.begin(owner, facility, 20));
+		assertFalse(ledger.begin(owner, facility, 10));
+		assertFalse(ledger.award(owner, facility, SPECIES, PROGRAM, 11));
+		assertTrue(ledger.award(owner, facility, SPECIES, PROGRAM, 10));
+		assertFalse(ledger.unlock(stranger, facility, SPECIES, PROGRAM, FIRST));
+		assertFalse(ledger.unlock(owner, facility, SPECIES, PROGRAM, LAST));
+		assertTrue(ledger.unlock(owner, facility, SPECIES, PROGRAM, FIRST));
+		assertFalse(ledger.unlock(owner, facility, SPECIES, PROGRAM, FIRST));
+		var tag = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
+		assertEquals(25, restored.progress(owner, facility, SPECIES).orElseThrow().researchPoints());
+		assertEquals(0, restored.progress(owner, facility, TYPE).orElseThrow().researchPoints());
+		assertTrue(restored.unlock(owner, facility, SPECIES, PROGRAM, LAST));
+		var recipe = new ResearchBlueprint(SPECIES, TYPE, 12, List.of(), Optional.empty(), true);
+		assertFalse(restored.spend(owner, facility, RECIPE, recipe));
+		assertTrue(restored.settle(owner, facility));
+		assertFalse(restored.settle(owner, facility));
+		assertFalse(restored.spend(stranger, facility, RECIPE, recipe));
+		assertTrue(restored.spend(owner, facility, RECIPE, recipe));
+		assertFalse(restored.spend(owner, facility, RECIPE, recipe));
+		var result = restored.progress(owner, facility, SPECIES).orElseThrow();
+		assertEquals(8, result.settledEnergy());
+		assertEquals(0, result.pendingEnergy());
+		assertEquals(0, result.researchPoints());
+	}
+
+	@Test
+	void oneWorkerAndOneUnitCanOnlyProduceOneSettlement() {
+		var job = session(owner, unit);
+		assertFalse(queue.start(ledger, job));
+		assertTrue(ledger.begin(owner, facility, 100));
+		assertTrue(queue.start(ledger, job));
+		assertSame(queue.sessions(), queue.sessions());
+		assertTrue(queue.status(UUID.randomUUID(), facility, unit).isEmpty());
+		assertFalse(queue.start(ledger, session(owner, UUID.randomUUID())));
+		assertFalse(queue.start(ledger, session(UUID.randomUUID(), unit)));
+		for (int tick = 0; tick < 140; tick++) assertFalse(queue.tick(ledger, job, SiteStatus.ACTIVE, 0, 0, random));
+		assertEquals(5, job.positive());
+		for (int tick = 0; tick < 50; tick++) assertFalse(queue.tick(ledger, job, SiteStatus.PAUSED, 0, 0, random));
+		var status = queue.status(owner, facility, unit).orElseThrow();
+		assertTrue(status.paused());
+		assertEquals(5, status.positive());
+		assertEquals(0, status.negative());
+		for (int tick = 0; tick < 99; tick++) assertFalse(queue.tick(ledger, job, SiteStatus.ACTIVE, 100, 0, random));
+		assertTrue(queue.tick(ledger, job, SiteStatus.ACTIVE, 100, 0, random));
+		assertTrue(queue.empty());
+		assertFalse(queue.start(ledger, job));
+		assertTrue(queue.status(owner, facility, unit).isEmpty());
+		assertTrue(queue.sessions().isEmpty());
+		assertFalse(queue.tick(ledger, job, SiteStatus.ACTIVE, 100, 0, random));
+		assertFalse(ledger.settle(owner, facility));
+		assertEquals(20, ledger.progress(owner, facility, SPECIES).orElseThrow().pendingEnergy());
+	}
+
+	@Test
+	void earlyExitSettlesPartialBoxesButInvalidationAndReplayNeverGrant() {
+		ledger.begin(owner, facility, 10);
+		var first = session(owner, unit);
+		assertTrue(queue.start(ledger, first));
+		for (int tick = 0; tick < 140; tick++) queue.tick(ledger, first, SiteStatus.ACTIVE, 0, 0, random);
+		assertFalse(queue.tick(ledger, first, SiteStatus.LEFT, 0, 0, random));
+		var second = session(owner, unit);
+		assertTrue(queue.start(ledger, second));
+		assertFalse(queue.tick(ledger, first, SiteStatus.ACTIVE, 0, 0, random));
+		assertFalse(queue.cancel(UUID.randomUUID(), facility, unit));
+		assertFalse(queue.tick(ledger, second, SiteStatus.INVALID, 0, 0, random));
+		assertTrue(queue.empty());
+		assertEquals(10, ledger.progress(owner, facility, SPECIES).orElseThrow().pendingEnergy());
+	}
+
+	@Test
+	void overflowRejectsTheWholeAward() {
+		ledger.begin(owner, facility, 1);
+		var json = FacilityLedger.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
+		json.getAsJsonObject(facility.toString()).addProperty("settled_energy", Long.MAX_VALUE - 1);
+		var full = FacilityLedger.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+		assertFalse(full.award(owner, facility, SPECIES, PROGRAM, 1));
+		assertEquals(0, full.progress(owner, facility, SPECIES).orElseThrow().researchPoints());
+	}
+}

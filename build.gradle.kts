@@ -11,12 +11,12 @@ java.withSourcesJar()
 
 val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
-val curiosVersion = providers.gradleProperty("curiosVersion").orNull
+val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
 
 repositories {
     mavenLocal()
     mavenCentral()
-    if (curiosVersion != null) {
+    if (testMods.isNotEmpty()) {
         exclusiveContent {
             forRepository { maven("https://maven.theillusivec4.top/") }
             filter { includeGroup("top.theillusivec4.curios") }
@@ -26,9 +26,10 @@ repositories {
 
 dependencies {
     if (seedVersion != null) api("org.unitego:SeedOfLight:$seedVersion")
-    if (curiosVersion != null) implementation("top.theillusivec4.curios:curios-neoforge:$curiosVersion")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("org.mockito:mockito-core:5.25.0")
+    testMods.forEach { coordinate -> testRuntimeOnly(coordinate) }
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -57,11 +58,14 @@ neoForge {
 tasks.processResources {
     val metadata = mapOf("version" to project.version.toString(), "modId" to modId,
         "displayName" to providers.gradleProperty("displayName").get(),
-        "seedVersion" to seedVersion.orEmpty(), "curiosVersion" to curiosVersion.orEmpty())
+        "seedVersion" to seedVersion.orEmpty())
     inputs.properties(metadata)
     filesMatching("META-INF/neoforge.mods.toml") { expand(metadata) }
 }
 
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("containment.testMods", testMods.joinToString(","))
+}
 publishing.publications.register<MavenPublication>("mod") { from(components["java"]) }
