@@ -8,6 +8,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
 import org.unitego.seedoflight.api.containment.WorkProgram;
@@ -177,11 +178,15 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean begin(UUID supervisor, UUID id, long target, long now) {
+		return begin(supervisor, id, target, now, FacilityRules.DEFAULT);
+	}
+
+	boolean begin(UUID supervisor, UUID id, long target, long now, FacilityRules rules) {
 		var account = owned(supervisor, id);
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
 		account.target = target;
 		account.shiftRevision++;
-		account.nextMeltdown = now + 2400;
+		account.nextMeltdown = now + rules.meltdownInterval();
 		account.meltdowns.clear();
 		setDirty();
 		return true;
@@ -200,10 +205,14 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean schedule(UUID id, UUID unit, long now) {
+		return schedule(id, unit, now, FacilityRules.DEFAULT);
+	}
+
+	boolean schedule(UUID id, UUID unit, long now, FacilityRules rules) {
 		var account = accounts.get(id);
 		if (account == null || account.target == 0 || account.nextMeltdown > now || account.meltdowns.containsKey(unit)) return false;
-		account.nextMeltdown = now + 2400;
-		account.meltdowns.put(unit, now + 1200);
+		account.nextMeltdown = now + rules.meltdownInterval();
+		account.meltdowns.put(unit, now + rules.meltdownDuration());
 		setDirty();
 		return true;
 	}

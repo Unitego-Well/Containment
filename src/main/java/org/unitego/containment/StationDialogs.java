@@ -169,7 +169,7 @@ final class StationDialogs {
 				case CONSOLE -> {
 					console(state);
 					var station = position;
-					choices.add(new Choice(Component.translatable("screen.lobecorp.containment.employee_hire"),
+					choices.add(new Choice(text("hire", FacilitySettings.get(actor.level().getServer()).hireEmeralds()),
 							(player, api, node, input) -> report(player, Employees.hire(player, station, node.facility()))));
 					intake(actor, core);
 				}
@@ -200,19 +200,20 @@ final class StationDialogs {
 			var server = actor.level().getServer();
 			var ledger = FacilityLedger.get(server);
 			var pool = SpecimenIntake.candidates(server);
+			var rules = FacilitySettings.get(server);
 			ledger.refundMissing(actor.getUUID(), core.facility(), pool);
 			if (pool.isEmpty()) return;
 			var intake = ledger.intake(actor.getUUID(), core.facility());
 			long revision = intake.revision();
 			if (intake.options().isEmpty()) {
-				choices.add(new Choice(text("extract"), (player, api, node, input) ->
+				choices.add(new Choice(text("extract", rules.extractEnergy()), (player, api, node, input) ->
 						report(player, SpecimenIntake.extract(player, node.facility()))));
 			} else {
 				for (var species : intake.options()) choices.add(new Choice(text("egg", species.toString()),
 						(player, api, node, input) -> report(player, SpecimenIntake.deliver(player, node.facility(), species, revision, Items.AIR, 0))));
 			}
-			choices.add(new Choice(text("exchange"), (player, api, node, input) ->
-					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, Items.EMERALD, 16))));
+			choices.add(new Choice(text("exchange", rules.exchangeEmeralds()), (player, api, node, input) ->
+					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, Items.EMERALD, rules.exchangeEmeralds()))));
 			choices.add(new Choice(text("trace"), (player, api, node, input) ->
 					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, FacilityBlocks.TRACE.get(), 1))));
 		}

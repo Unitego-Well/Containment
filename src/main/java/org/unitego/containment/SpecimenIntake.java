@@ -41,7 +41,7 @@ final class SpecimenIntake {
 		var pool = new ArrayList<>(candidates(server));
 		int count = Math.min(3, pool.size());
 		for (int index = 0; index < count; index++) Collections.swap(pool, index, index + actor.getRandom().nextInt(pool.size() - index));
-		return FacilityLedger.get(server).extract(actor.getUUID(), account, pool.subList(0, count), 30);
+		return FacilityLedger.get(server).extract(actor.getUUID(), account, pool.subList(0, count), FacilitySettings.get(server).extractEnergy());
 	}
 
 	record Payment(int slot, Map<Integer, Integer> materials) {}
@@ -139,7 +139,7 @@ final class SpecimenIntake {
 				var report = new ProblemReporter.Collector();
 				specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
 				if (!report.isEmpty() || !specimen.getUUID().equals(egg.specimen()) || !specimen.isAlive()) return false;
-				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + 1200);
+				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(server).relocationCooldown());
 			}
 			var bounds = room.bounds();
 			for (var position : BlockPos.betweenClosed(BlockPos.containing(bounds.minX, bounds.minY, bounds.minZ),
@@ -166,6 +166,7 @@ final class SpecimenIntake {
 		var subject = event.getEntity();
 		if (!(subject.level() instanceof ServerLevel level) || !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
 		subject.getPersistentData().remove("containment:breached");
-		event.getDrops().add(new ItemEntity(level, subject.getX(), subject.getY(), subject.getZ(), new ItemStack(FacilityBlocks.ECHO.get())));
+		int count = FacilitySettings.get(level.getServer()).echoShards();
+		if (count > 0) event.getDrops().add(new ItemEntity(level, subject.getX(), subject.getY(), subject.getZ(), new ItemStack(FacilityBlocks.ECHO.get(), count)));
 	}
 }

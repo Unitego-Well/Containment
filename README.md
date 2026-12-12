@@ -90,6 +90,19 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 
 通过光之种的 `GatherToolProgramsEvent` 发布方案和按使用模式注册的 Java 效果。数据包可用 `effect` 引用注册 ID，例如 `lobecorp:research_notes`。未知效果或使用模式不匹配时方案不可用。`enabled: false` 关闭同 ID 的默认方案。常规工作与工具不得共用同一个实体 ID，冲突时终端优先常规工作。
 
+## 设施规则
+
+`data/lobecorp/containment/facility_rules/default.json` 整体覆盖 `FacilityRules.Configure` 提供的 Java 默认规则。以下为内置默认值，省略的字段按内置值补齐。界面和服务端消耗共用同一份配置，重载不追溯修改已付候选的退款金额或既有截止时间。
+
+```json
+{
+  "hire_emeralds": 8, "exchange_emeralds": 16, "extract_energy": 30,
+  "echo_shards": 1, "conversion_energy": 4,
+  "meltdown_interval": 2400, "meltdown_duration": 1200,
+  "suppressor_cooldown": 200, "relocation_cooldown": 1200
+}
+```
+
 ## 工作奖励
 
 `data/example/containment/work_rewards/orchid_bonus.json` 对应规则 ID `example:orchid_bonus`。一个文件一次独立抽取；抽取前剔除未注册物品，剩余条目按权重抽取一个。`work_type` 可省略，`count` 和 `weight` 默认 1。正产量等于阈值时可触发。`chance: 0` 可以禁用同 ID 的 Java 规则或回调。

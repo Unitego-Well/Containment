@@ -53,7 +53,8 @@ final class StandaloneFacilities implements FacilityService {
 
 	@Override
 	public boolean beginShift(ServerPlayer supervisor, UUID facility, long target) {
-		return eligible(supervisor) && FacilityLedger.get(server).begin(supervisor.getUUID(), facility, target, server.overworld().getGameTime());
+		return eligible(supervisor) && FacilityLedger.get(server).begin(supervisor.getUUID(), facility, target,
+				server.overworld().getGameTime(), FacilitySettings.get(server));
 	}
 
 	@Override

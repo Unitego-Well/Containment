@@ -40,9 +40,8 @@ final class Employees {
 				.add(CombatAttributes.WORK_SPEED).add(CombatAttributes.WORK_SUCCESS).build()));
 	}
 
-	static Map<Integer, Integer> fee(Inventory inventory) {
+	static Map<Integer, Integer> fee(Inventory inventory, int remaining) {
 		var payment = new LinkedHashMap<Integer, Integer>();
-		int remaining = 8;
 		for (int slot = 0; slot < Inventory.INVENTORY_SIZE && remaining > 0; slot++) {
 			var stack = inventory.getItem(slot);
 			if (!stack.is(Items.EMERALD)) continue;
@@ -55,7 +54,7 @@ final class Employees {
 
 	static boolean hire(ServerPlayer actor, BlockPos console, UUID facility) {
 		var inventory = actor.getInventory();
-		var cost = fee(inventory);
+		var cost = fee(inventory, FacilitySettings.get(actor.level().getServer()).hireEmeralds());
 		if (cost.isEmpty()) return false;
 		var level = actor.level();
 		var employee = TYPE.get().create(level, EntitySpawnReason.COMMAND);

@@ -146,7 +146,8 @@ final class ToolEffects {
 		float before = actor.getHealth() + actor.getAbsorptionAmount();
 		actor.hurtServer(actor.level(), actor.damageSources().generic(), 2);
 		if (actor.isAlive() && actor.getHealth() + actor.getAbsorptionAmount() < before) {
-			FacilityLedger.get(actor.level().getServer()).convert(actor.getUUID(), context.facility(), 4);
+			var server = actor.level().getServer();
+			FacilityLedger.get(server).convert(actor.getUUID(), context.facility(), FacilitySettings.get(server).conversionEnergy());
 		}
 		return actor.isAlive();
 	}

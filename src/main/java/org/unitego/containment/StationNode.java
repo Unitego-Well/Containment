@@ -197,7 +197,7 @@ final class StationNode extends BlockEntity {
 	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room) {
 		if (risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
 		if (level instanceof ServerLevel world && world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
-			suppressionUntil = world.getGameTime() + 200;
+			suppressionUntil = world.getGameTime() + FacilitySettings.get(world.getServer()).suppressorCooldown();
 			setChanged();
 			return false;
 		}
@@ -258,9 +258,10 @@ final class StationNode extends BlockEntity {
 		long now = server.overworld().getGameTime();
 		long deadline = ledger.deadline(facility, unit);
 		if (deadline == 0) {
-			if (ledger.schedule(facility, unit, now)) {
+			var rules = FacilitySettings.get(server);
+			if (ledger.schedule(facility, unit, now, rules)) {
 				var player = server.getPlayerList().getPlayer(owner);
-				if (player != null) player.sendSystemMessage(StationDialogs.text("meltdown", claim.species.toString(), 60));
+				if (player != null) player.sendSystemMessage(StationDialogs.text("meltdown", claim.species.toString(), (rules.meltdownDuration() + 19L) / 20));
 			}
 		} else if (deadline <= now) {
 			var room = FacilityRoom.scan(world, this);

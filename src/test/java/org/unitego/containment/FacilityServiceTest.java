@@ -96,6 +96,7 @@ class FacilityServiceTest {
 		var storage = mock(SavedDataStorage.class);
 		var players = mock(PlayerList.class);
 		var ledger = new FacilityLedger();
+		doReturn(new FacilitySettings()).when(managers).getListener(FacilitySettings.KEY);
 		doReturn(ledger).when(storage).computeIfAbsent(any());
 		doReturn(true).when(server).isSameThread();
 		doReturn(new MinecraftServer.ReloadableResources(null, managers)).when(server).getServerResources();
@@ -506,10 +507,10 @@ class FacilityServiceTest {
 			slots[1] = stack(Items.EMERALD, 3);
 			slots[3] = stack(Items.EMERALD, 4);
 			click(choice(console, 1));
-			assertTrue(Employees.fee(inventory).isEmpty());
+			assertTrue(Employees.fee(inventory, 8).isEmpty());
 			verify(inventory, never()).removeItem(anyInt(), anyInt());
 			slots[4] = stack(Items.EMERALD, 9);
-			assertEquals(Map.of(1, 3, 3, 4, 4, 1), Employees.fee(inventory));
+			assertEquals(Map.of(1, 3, 3, 4, 4, 1), Employees.fee(inventory, 8));
 		}
 
 		@Test
@@ -881,6 +882,27 @@ class FacilityServiceTest {
 			bind(used);
 			assertNotEquals(core.facility(), used.facility());
 		}
+	}
+
+	@Test
+	void facilityRulesControlBothPricesAndMeltdownTiming() {
+		var settings = new FacilitySettings();
+		var pack = pack("containment/facility_rules", Identifier.parse("lobecorp:default"), """
+				{"hire_emeralds":3,"extract_energy":6,"meltdown_interval":100,"meltdown_duration":60,"echo_shards":0}
+				""");
+		settings.apply(settings.prepare(pack, null), pack, null);
+		doReturn(settings).when(managers).getListener(FacilitySettings.KEY);
+		var rules = FacilitySettings.get(server);
+		assertEquals(6, rules.extractEnergy());
+		assertEquals(0, rules.echoShards());
+		assertEquals(16, rules.exchangeEmeralds());
+		slots[2] = stack(Items.EMERALD, 4);
+		assertEquals(Map.of(2, 3), Employees.fee(inventory, rules.hireEmeralds()));
+		assertTrue(service.beginShift(player, assignment.facility(), 9));
+		var ledger = FacilityLedger.get(server);
+		assertFalse(ledger.schedule(assignment.facility(), assignment.unit(), 99, rules));
+		assertTrue(ledger.schedule(assignment.facility(), assignment.unit(), 100, rules));
+		assertEquals(160, ledger.deadline(assignment.facility(), assignment.unit()));
 	}
 
 	@Test
