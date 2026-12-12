@@ -1,0 +1,86 @@
+package org.unitego.containment;
+
+import com.mojang.serialization.MapCodec;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockSetType;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.redstone.Orientation;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+
+import java.util.Locale;
+
+final class AirlockBlock extends DoorBlock {
+	enum Lamp implements StringRepresentable {
+		STANDBY(4), WORKING(7), ALERT(10);
+		final int light;
+		Lamp(int light) { this.light = light; }
+		@Override public String getSerializedName() { return name().toLowerCase(Locale.ROOT); }
+	}
+
+	static final EnumProperty<Lamp> LAMP = EnumProperty.create("lamp", Lamp.class);
+	private static final MapCodec<AirlockBlock> CODEC = simpleCodec(AirlockBlock::new);
+
+	AirlockBlock(Properties properties) {
+		super(BlockSetType.IRON, properties);
+		registerDefaultState(defaultBlockState().setValue(LAMP, Lamp.STANDBY));
+	}
+
+	@Override public MapCodec<AirlockBlock> codec() { return CODEC; }
+	@Override
+	public BlockState getStateForPlacement(BlockPlaceContext context) {
+		var state = super.getStateForPlacement(context);
+		return state == null ? null : state.setValue(POWERED, false).setValue(OPEN, false);
+	}
+
+	@Override
+	protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+		super.createBlockStateDefinition(builder);
+		builder.add(LAMP);
+	}
+
+	@Override
+	protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+		if (level instanceof ServerLevel server && !player.isSpectator()) {
+			var lower = state.getValue(HALF) == DoubleBlockHalf.LOWER ? pos : pos.below();
+			var base = server.getBlockState(lower);
+			if (!base.is(this) || !server.getBlockState(lower.above()).is(this)) return InteractionResult.FAIL;
+			if (isOpen(base)) closeWhenClear(server, lower, base);
+			else {
+				setOpen(null, server, base, lower, true);
+				server.scheduleTick(lower, this, 20);
+			}
+		}
+		return InteractionResult.SUCCESS;
+	}
+
+	@Override
+	protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+		if (isOpen(state)) closeWhenClear(level, pos, state);
+	}
+
+	private void closeWhenClear(ServerLevel level, BlockPos lower, BlockState state) {
+		var bounds = new AABB(lower).minmax(new AABB(lower.above()));
+		if (level.getEntitiesOfClass(LivingEntity.class, bounds, entity -> !entity.isSpectator()).isEmpty()) {
+			setOpen(null, level, state, lower, false);
+		} else {
+			level.scheduleTick(lower, this, 5);
+		}
+	}
+
+	@Override
+	protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block block, Orientation orientation, boolean piston) {}
+}

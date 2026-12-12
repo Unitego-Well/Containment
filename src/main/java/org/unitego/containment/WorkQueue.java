@@ -41,10 +41,15 @@ final class WorkQueue {
 		}
 
 		int positive() { return positive; }
+		int negative() { return processed - positive; }
+		boolean finishing(double speed) { return clock.finishing(duration(speed)); }
+
+		private static int duration(double speed) {
+			return Math.clamp(Math.round(280 * (1 - speed / 100)), 200, 360);
+		}
 
 		private void advance(double speed, double bonus, RandomSource random) {
-			int duration = Math.clamp(Math.round(280 * (1 - speed / 100)), 200, 360);
-			clock.advance(duration);
+			clock.advance(duration(speed));
 			int due = clock.boxesDue(program.boxes());
 			double chance = Math.clamp(program.preferences().get(assignment.workType()) + bonus / 100, 0, 1);
 			while (processed < due) {
@@ -73,14 +78,19 @@ final class WorkQueue {
 			return Optional.empty();
 		}
 		return Optional.of(new WorkStatus(session.assignment, session.worker, session.positive,
-				session.processed - session.positive, session.program.boxes(), session.paused));
+				session.negative(), session.program.boxes(), session.paused));
 	}
 
 	boolean start(FacilityLedger ledger, Session session) {
+		return start(ledger, session, false);
+	}
+
+	boolean start(FacilityLedger ledger, Session session, boolean paused) {
 		var assignment = session.assignment;
 		if (session.retired || !ledger.active(session.supervisor, assignment.facility()) || !session.program.enabled()
 				|| !session.program.preferences().containsKey(assignment.workType())
 				|| units.containsKey(assignment.unit()) || !workers.add(session.worker)) return false;
+		session.paused = paused;
 		units.put(assignment.unit(), session);
 		snapshot = List.of();
 		return true;

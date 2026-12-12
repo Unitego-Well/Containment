@@ -17,6 +17,8 @@ public final class Containment {
 	public Containment(IEventBus bus) {
 		if (!ModList.get().isLoaded("lobecorp")) {
 			ConductorOrders.init(bus);
+			FacilityBlocks.init(bus);
+			NeoForge.EVENT_BUS.addListener(StationDialogs::click);
 			NeoForge.EVENT_BUS.addListener((FacilityService.Lookup event) ->
 					event.provide(new StandaloneFacilities(event.server())));
 			NeoForge.EVENT_BUS.addListener(StandaloneFacilities::tick);

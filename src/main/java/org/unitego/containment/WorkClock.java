@@ -10,6 +10,10 @@ final class WorkClock {
 		this.duration = duration;
 	}
 
+	boolean finishing(int currentDuration) {
+		return progress() + 1.0 / currentDuration >= 1 - ROUNDING_TOLERANCE;
+	}
+
 	void advance(int currentDuration) {
 		if (currentDuration != duration) {
 			previousProgress = progress();

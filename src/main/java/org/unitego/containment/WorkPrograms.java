@@ -16,6 +16,7 @@ final class WorkPrograms extends RuleFiles<WorkProgram> {
 	static final ListenerKey<WorkPrograms> KEY = ListenerKey.create(Identifier.fromNamespaceAndPath(Containment.ID, "work_programs"));
 	private Map<Identifier, WorkProgram> programs = Map.of();
 	final WorkQueue queue = new WorkQueue();
+	final StationDialogs dialogs = new StationDialogs();
 
 	WorkPrograms() { super("work_programs", WorkProgram.CODEC); }
 

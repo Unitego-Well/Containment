@@ -87,10 +87,11 @@ final class StandaloneFacilities implements FacilityService {
 		var program = resources.get(assignment.species());
 		var ledger = FacilityLedger.get(server);
 		if (program == null || !program.preferences().containsKey(assignment.workType())
-				|| !ledger.active(supervisor.getUUID(), assignment.facility())
-				|| site.validate(worker, assignment.unit(), assignment.claimVersion()) != SiteStatus.ACTIVE) return false;
-		return resources.queue.start(ledger, new WorkQueue.Session(supervisor.getUUID(), worker.getUUID(),
-				worker.level().dimension(), assignment, program, site));
+				|| !ledger.active(supervisor.getUUID(), assignment.facility())) return false;
+		var initial = site.validate(worker, assignment.unit(), assignment.claimVersion());
+		if (initial != SiteStatus.ACTIVE && !(site instanceof StationWork && initial == SiteStatus.PAUSED)) return false;
+		var session = new WorkQueue.Session(supervisor.getUUID(), worker.getUUID(), worker.level().dimension(), assignment, program, site);
+		return resources.queue.start(ledger, session, initial == SiteStatus.PAUSED);
 	}
 
 	@Override
@@ -137,7 +138,9 @@ final class StandaloneFacilities implements FacilityService {
 
 	static void tick(ServerTickEvent.Post event) {
 		var server = event.getServer();
-		var queue = WorkPrograms.current(server).queue;
+		var programs = WorkPrograms.current(server);
+		if (server.getTickCount() % 200 == 0) programs.dialogs.expire(server.getTickCount());
+		var queue = programs.queue;
 		if (queue.empty()) return;
 		var ledger = FacilityLedger.get(server);
 		for (var session : queue.sessions()) {
@@ -151,9 +154,20 @@ final class StandaloneFacilities implements FacilityService {
 			}
 			var assignment = session.assignment;
 			try {
-				var status = Objects.requireNonNull(session.site.validate(worker, assignment.unit(), assignment.claimVersion()));
-				if (!queue.tick(ledger, session, status, attribute(worker, CombatAttributes.WORK_SPEED),
-						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom())) continue;
+				double speed = attribute(worker, CombatAttributes.WORK_SPEED);
+				var status = session.site instanceof StationWork station
+						? station.validate(worker, assignment.unit(), assignment.claimVersion(), session.finishing(speed))
+						: Objects.requireNonNull(session.site.validate(worker, assignment.unit(), assignment.claimVersion()));
+				boolean completed = queue.tick(ledger, session, status, speed,
+						attribute(worker, CombatAttributes.WORK_SUCCESS), worker.getRandom());
+				if (session.site instanceof StationWork && worker instanceof ServerPlayer player) {
+					if (!queue.current(session)) StationDialogs.notify(player, completed ? "success" : status == SiteStatus.LEFT ? "left" : "stopped");
+					else if (server.getTickCount() % 20 == 0) {
+						player.sendSystemMessage(StationDialogs.text(status == SiteStatus.PAUSED ? "paused" : "working",
+								session.positive(), session.negative(), session.program.boxes()), true);
+					}
+				}
+				if (!completed) continue;
 				var context = new WorkContext(level, worker, session.supervisor, assignment.species(),
 						assignment.workType(), session.positive(), session.program.boxes());
 				WorkCompletedEvent.post(context, stack -> deliver(level, worker, session.supervisor, stack));

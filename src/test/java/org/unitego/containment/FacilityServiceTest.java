@@ -1,28 +1,47 @@
 package org.unitego.containment;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
+import net.minecraft.server.dialog.Dialog;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.CustomAll;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.storage.SavedDataStorage;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
@@ -31,9 +50,12 @@ import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -100,8 +122,12 @@ class FacilityServiceTest {
 	}
 
 	private void reload(int energy) {
+		reload(energy, SPECIES);
+	}
+
+	private void reload(int energy, Identifier species) {
 		var programs = new WorkPrograms();
-		var work = pack("containment/work_programs", SPECIES, """
+		var work = pack("containment/work_programs", species, """
 				{"boxes":4,"preferences":{"extra:study":1.0},"energy_per_box":3,
 				 "research_stages":[{"id":"extra:observe","points":4,"blueprints":["extra:crystal"]}]}
 				""");
@@ -113,9 +139,9 @@ class FacilityServiceTest {
 		rewards.apply(rewards.prepare(gift, null), gift, null);
 		var blueprints = new Blueprints(ITEMS);
 		var recipes = pack("containment/blueprints", RULE, """
-				{"abnormality":"extra:orchid","energy":%d,"output":"minecraft:diamond",
+				{"abnormality":"%s","energy":%d,"output":"minecraft:diamond",
 				 "ingredients":[{"item":"minecraft:iron_ingot","count":2},{"item":"minecraft:iron_ingot","count":1}]}
-				""".formatted(energy));
+				""".formatted(species, energy));
 		blueprints.apply(blueprints.prepare(recipes, null), recipes, null);
 		doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
 		doReturn(rewards).when(managers).getListener(WorkRewards.KEY);
@@ -134,6 +160,271 @@ class FacilityServiceTest {
 
 	private static ItemStack stack(Item item, int count) {
 		return new ItemStack(Holder.direct(item, COMPONENTS), count);
+	}
+	@Nested
+	class Stations {
+		private static final BlockPos DOOR = new BlockPos(3, 1, 0);
+		private static final BlockPos OUTSIDE = new BlockPos(3, 1, -1);
+		private static final BlockPos INSIDE = new BlockPos(3, 1, 1);
+		private static final Identifier COW = Identifier.parse("minecraft:cow");
+		private final LivingEntity specimen = mock(LivingEntity.class);
+		private final Map<BlockPos, BlockState> blocks = new HashMap<>();
+		private final Map<BlockPos, StationNode> nodes = new HashMap<>();
+		private StationNode core;
+		private StationNode terminal;
+		private StationNode console;
+		private StationNode bench;
+		private MultiActionDialog panel;
+
+		@BeforeEach
+		void room() {
+			reload(8, COW);
+			when(level.isLoaded(any(BlockPos.class))).thenReturn(true);
+			when(level.getBlockState(any())).thenAnswer(call -> blocks.getOrDefault(call.getArgument(0), Blocks.STONE.defaultBlockState()));
+			when(level.getBlockEntity(any())).thenAnswer(call -> nodes.get(call.getArgument(0)));
+			doAnswer(call -> {
+				Holder<Dialog> holder = call.getArgument(0);
+				panel = assertInstanceOf(MultiActionDialog.class, holder.value());
+				return null;
+			}).when(player).openDialog(any());
+			var id = UUID.randomUUID();
+			when(specimen.getUUID()).thenReturn(id);
+			doReturn(EntityType.COW).when(specimen).getType();
+			when(specimen.isAlive()).thenReturn(true);
+			when(specimen.blockPosition()).thenReturn(new BlockPos(3, 1, 3));
+			when(level.getEntity(id)).thenReturn(specimen);
+			when(level.getEntitiesOfClass(eq(LivingEntity.class), any(), any())).thenAnswer(call -> {
+				Predicate<LivingEntity> filter = call.getArgument(2);
+				return filter.test(specimen) ? List.of(specimen) : List.of();
+			});
+			for (var pos : BlockPos.betweenClosed(1, 1, 1, 5, 4, 5)) blocks.put(pos.immutable(), Blocks.AIR.defaultBlockState());
+			blocks.put(OUTSIDE, Blocks.AIR.defaultBlockState());
+			blocks.put(OUTSIDE.above(), Blocks.AIR.defaultBlockState());
+			door(Direction.SOUTH, false);
+			move(OUTSIDE);
+			core = place(FacilityBlocks.CORE.get(), new BlockPos(2, 1, 0));
+			terminal = place(FacilityBlocks.TERMINAL.get(), new BlockPos(4, 1, 0));
+			console = place(FacilityBlocks.CONSOLE.get(), new BlockPos(5, 1, 0));
+			bench = place(FacilityBlocks.BENCH.get(), new BlockPos(1, 1, 0));
+			for (var station : List.of(terminal, console, bench)) bind(station);
+		}
+
+		private void bind(StationNode station) {
+			var linker = stack(FacilityBlocks.LINKER.get(), 1);
+			core.link(player, linker);
+			assertEquals(core.link(), linker.get(FacilityBlocks.LINK.get()));
+			station.link(player, linker);
+			assertFalse(linker.has(FacilityBlocks.LINK.get()));
+		}
+
+		private StationNode place(StationBlock block, BlockPos pos) {
+			var state = block.defaultBlockState().setValue(DoorBlock.FACING, Direction.SOUTH);
+			var node = (StationNode) block.newBlockEntity(pos, state);
+			blocks.put(pos, state);
+			nodes.put(pos, node);
+			node.setLevel(level);
+			node.initialize(player);
+			return node;
+		}
+
+		private void door(Direction direction, boolean open) {
+			var state = FacilityBlocks.DOOR.get().defaultBlockState().setValue(DoorBlock.FACING, direction).setValue(DoorBlock.OPEN, open);
+			blocks.put(DOOR, state.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+			blocks.put(DOOR.above(), state.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+		}
+
+		private void move(BlockPos pos) {
+			when(player.position()).thenReturn(Vec3.atCenterOf(pos));
+			when(player.blockPosition()).thenReturn(pos);
+		}
+
+		private CompoundTag choice(StationNode station, int index) {
+			panel = null;
+			StationDialogs.open(player, station);
+			assertNotNull(panel);
+			var action = assertInstanceOf(CustomAll.class, panel.actions().get(index).action().orElseThrow());
+			assertEquals(Identifier.parse("containment:station"), action.id());
+			return action.additions().orElseThrow().copy();
+		}
+
+		private void click(CompoundTag tag) {
+			var event = new CustomClickActionEvent(player, player.getGameProfile(), Identifier.parse("containment:station"), tag);
+			assertTrue(NeoForge.EVENT_BUS.post(event).isCanceled());
+		}
+
+		private void reserve() {
+			click(choice(core, 0));
+			assertEquals(COW, core.claim().species());
+			var begin = choice(console, 0);
+			begin.putString("target", "12");
+			click(begin);
+			click(choice(terminal, 0));
+			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		@Test
+		void actualButtonsReserveWaitForEntrySettleResearchAndManufactureOnce() {
+			reserve();
+			advance(12);
+			move(INSIDE);
+			advance(140);
+			door(Direction.SOUTH, true);
+			advance(14);
+			var work = service.status(player, core.facility(), core.link().unit()).orElseThrow();
+			assertTrue(work.paused());
+			assertEquals(2, work.positive());
+			door(Direction.SOUTH, false);
+			advance(139);
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+			advance(1);
+			move(OUTSIDE);
+			assertEquals(12, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+			click(choice(console, 0));
+			click(choice(terminal, 0));
+			slots[0] = stack(Items.IRON_INGOT, 3);
+			var buy = choice(bench, 0);
+			click(buy);
+			click(buy);
+			assertTrue(slots[0].is(Items.DIAMOND));
+			assertEquals(4, service.progress(player, core.facility(), COW).orElseThrow().settledEnergy());
+		}
+
+		@Test
+		void cachedRoomIsRecheckedOnLastTickAndNeverCreditsABreachedWall() {
+			reserve();
+			move(INSIDE);
+			advance(2);
+			door(Direction.SOUTH, true);
+			advance(1);
+			door(Direction.SOUTH, false);
+			advance(277);
+			var wall = new BlockPos(3, 1, 6);
+			verify(level, atMost(35)).getBlockState(wall);
+			for (int depth = 6; depth <= 20; depth++) blocks.put(new BlockPos(3, 1, depth), Blocks.AIR.defaultBlockState());
+			advance(1);
+			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void invalidTargetExpiredDialogAndStaleTerminationCannotChangeShift() {
+			var invalid = choice(console, 0);
+			invalid.putString("target", "-100");
+			click(invalid);
+			var expired = choice(console, 0);
+			expired.putString("target", "99");
+			when(server.getTickCount()).thenReturn(600);
+			click(expired);
+			assertTrue(service.beginShift(player, core.facility(), 99));
+			var stop = choice(console, 0);
+			stop.putString("target", "STOP");
+			assertTrue(service.terminateShift(player, core.facility(), 0));
+			assertTrue(service.beginShift(player, core.facility(), 99));
+			click(stop);
+			assertTrue(service.progress(player, core.facility(), COW).orElseThrow().active());
+		}
+
+		@Test
+		void waitingExpiresAndDeadSpecimenCancelsWithoutCredit() {
+			reserve();
+			advance(601);
+			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
+			click(choice(terminal, 0));
+			move(INSIDE);
+			advance(141);
+			when(specimen.isAlive()).thenReturn(false);
+			advance(1);
+			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void rejectsReversedOrIncompleteDoorsObstructionsCompetingCoresAndHoles() {
+			assertNotNull(FacilityRoom.scan(level, core));
+			door(Direction.NORTH, false);
+			assertNull(FacilityRoom.scan(level, core));
+			door(Direction.SOUTH, true);
+			assertFalse(core.register(level, service));
+			door(Direction.SOUTH, false);
+			blocks.remove(DOOR.above());
+			assertNull(FacilityRoom.scan(level, core));
+			door(Direction.SOUTH, false);
+			blocks.remove(OUTSIDE);
+			assertNull(FacilityRoom.scan(level, core));
+			blocks.put(OUTSIDE, Blocks.AIR.defaultBlockState());
+			blocks.put(terminal.getBlockPos(), core.getBlockState());
+			assertNull(FacilityRoom.scan(level, core));
+			blocks.put(terminal.getBlockPos(), terminal.getBlockState());
+			blocks.put(new BlockPos(3, 1, 6), Blocks.AIR.defaultBlockState());
+			blocks.put(new BlockPos(3, 1, 7), Blocks.AIR.defaultBlockState());
+			for (int depth = 8; depth <= 20; depth++) blocks.put(new BlockPos(3, 1, depth), Blocks.AIR.defaultBlockState());
+			assertNull(FacilityRoom.scan(level, core));
+		}
+
+		@Test
+		void unloadedChunkIsNeverReadAndCannotFinishWork() {
+			reserve();
+			move(INSIDE);
+			advance(1);
+			clearInvocations(level);
+			when(level.isLoaded(OUTSIDE)).thenReturn(false);
+			advance(1);
+			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
+			assertNull(FacilityRoom.scan(level, core));
+			verify(level, never()).getBlockState(OUTSIDE);
+		}
+
+		@Test
+		void ownershipRevisionDistanceReloadAndReplacementInvalidateOpenDialogs() {
+			var tag = choice(core, 0);
+			move(new BlockPos(40, 1, 0));
+			click(tag);
+			move(OUTSIDE);
+			click(tag);
+			assertNull(core.claim());
+			tag = choice(core, 0);
+			reload(8, COW);
+			click(tag);
+			assertNull(core.claim());
+			click(choice(core, 0));
+			var release = choice(core, 0);
+			assertTrue(core.release(player, service));
+			assertTrue(core.register(level, service));
+			click(release);
+			assertNotNull(core.claim());
+			var begin = choice(console, 0);
+			begin.putString("target", "3");
+			place(FacilityBlocks.CONSOLE.get(), console.getBlockPos());
+			click(begin);
+			assertFalse(service.progress(player, core.facility(), COW).orElseThrow().active());
+			place(FacilityBlocks.CORE.get(), core.getBlockPos());
+			assertNull(terminal.core(player));
+		}
+
+		@Test
+		void persistentIdentitySurvivesRoundTripAndOnlyUnusedCoresJoin() {
+			click(choice(core, 0));
+			for (var node : List.of(core, terminal)) {
+				var data = node.saveWithoutMetadata(RegistryAccess.EMPTY);
+				var restored = new StationNode(node.getBlockPos(), node.getBlockState());
+				restored.setLevel(level);
+				restored.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, data));
+				nodes.put(node.getBlockPos(), restored);
+				assertEquals(node.link(), restored.link());
+				assertEquals(node.facility(), restored.facility());
+				assertEquals(node.version(), restored.version());
+				assertEquals(node.claim(), restored.claim());
+				assertEquals(core.link(), restored.core(player).link());
+			}
+			core = nodes.get(core.getBlockPos());
+			var other = place(FacilityBlocks.CORE.get(), new BlockPos(7, 1, 0));
+			bind(other);
+			assertEquals(core.facility(), other.facility());
+			var used = place(FacilityBlocks.CORE.get(), new BlockPos(8, 1, 0));
+			used.ensureFacility(player, service);
+			bind(used);
+			assertNotEquals(core.facility(), used.facility());
+		}
 	}
 
 	@Test

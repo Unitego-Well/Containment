@@ -1,0 +1,224 @@
+package org.unitego.containment;
+
+import net.minecraft.core.Holder;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.dialog.ActionButton;
+import net.minecraft.server.dialog.CommonButtonData;
+import net.minecraft.server.dialog.CommonDialogData;
+import net.minecraft.server.dialog.DialogAction;
+import net.minecraft.server.dialog.Input;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.CustomAll;
+import net.minecraft.server.dialog.body.PlainMessage;
+import net.minecraft.server.dialog.input.TextInput;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
+import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
+import org.unitego.seedoflight.api.containment.FacilityService.Progress;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+final class StationDialogs {
+	private static final Identifier CLICK = Identifier.fromNamespaceAndPath(Containment.ID, "station");
+	private static final Identifier UNASSIGNED = Identifier.fromNamespaceAndPath(Containment.ID, "unassigned");
+	private final Map<UUID, Session> sessions = new HashMap<>();
+
+	private interface Action {
+		boolean run(ServerPlayer actor, FacilityService service, StationNode core, String input);
+	}
+
+	private record Choice(Component label, Action action) {}
+	private record Session(UUID token, int opened, StationNode.Link station, long revision, StationNode.Link core,
+	                       UUID facility, long version, long shiftRevision, List<Choice> choices) {
+		boolean expired(int now) { return now - opened >= 600; }
+	}
+
+	static Component text(String key, Object... arguments) {
+		return Component.translatable("station.containment." + key, arguments);
+	}
+
+	static void notify(ServerPlayer actor, String key) { actor.sendSystemMessage(text(key)); }
+
+	void expire(int now) { sessions.values().removeIf(session -> session.expired(now)); }
+
+	static void click(CustomClickActionEvent event) {
+		if (!CLICK.equals(event.getIdentifier())) return;
+		event.setCanceled(true);
+		var actor = event.getPlayer();
+		if (actor == null || !(event.getPayload() instanceof CompoundTag tag)) return;
+		var server = actor.level().getServer();
+		if (!server.isSameThread() || server.getPlayerList().getPlayer(actor.getUUID()) != actor) return;
+		var dialogs = WorkPrograms.current(server).dialogs;
+		if (!dialogs.submit(actor, tag)) notify(actor, "failed");
+	}
+
+	private boolean submit(ServerPlayer actor, CompoundTag payload) {
+		var session = sessions.get(actor.getUUID());
+		if (session == null || !session.token.toString().equals(payload.getStringOr("token", ""))) return false;
+		sessions.remove(actor.getUUID());
+		var server = actor.level().getServer();
+		int index = payload.getIntOr("choice", -1);
+		if (index < 0 || index >= session.choices.size() || session.expired(server.getTickCount())) return false;
+		var station = session.station.resolve(actor.level(), actor.getUUID());
+		if (station == null || station.version() != session.revision) return false;
+		var core = station.core(actor);
+		if (core == null || !core.link().equals(session.core) || core.version() != session.version
+				|| !session.facility.equals(core.facility())) return false;
+		var service = FacilityService.find(server).orElseThrow();
+		if (service.progress(actor, core.facility(), species(core)).isEmpty()
+				|| FacilityLedger.get(server).shiftRevision(core.facility()) != session.shiftRevision) return false;
+		var choice = session.choices.get(index);
+		return choice.action.run(actor, service, core, payload.getStringOr("target", ""));
+	}
+
+	private static Identifier species(StationNode core) {
+		return core.claim() == null ? UNASSIGNED : core.claim().species();
+	}
+
+	static void open(ServerPlayer actor, StationNode station) {
+		var server = actor.level().getServer();
+		var dialogs = WorkPrograms.current(server).dialogs;
+		dialogs.sessions.remove(actor.getUUID());
+		var core = station.core(actor);
+		if (core == null || server.getPlayerList().getPlayer(actor.getUUID()) != actor) {
+			notify(actor, "denied");
+			return;
+		}
+		var service = FacilityService.find(server).orElseThrow();
+		core.ensureFacility(actor, service);
+		var progress = service.progress(actor, core.facility(), species(core));
+		if (progress.isEmpty()) {
+			notify(actor, "denied");
+			return;
+		}
+		var panel = new StationPanel();
+		panel.populate(actor, station.kind(), core, service, progress.get());
+		dialogs.show(actor, station, core, panel);
+	}
+
+	private void show(ServerPlayer actor, StationNode station, StationNode core, StationPanel panel) {
+		var token = UUID.randomUUID();
+		var buttons = new ArrayList<ActionButton>();
+		for (var choice : panel.choices) {
+			var tag = new CompoundTag();
+			tag.putString("token", token.toString());
+			tag.putInt("choice", buttons.size());
+			buttons.add(new ActionButton(new CommonButtonData(choice.label, 240), Optional.of(new CustomAll(CLICK, Optional.of(tag)))));
+		}
+		var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), 150), Optional.empty());
+		if (buttons.isEmpty()) buttons.add(close);
+		else {
+			var server = actor.level().getServer();
+			sessions.put(actor.getUUID(), new Session(token, server.getTickCount(), station.link(), station.version(),
+					core.link(), core.facility(), core.version(), FacilityLedger.get(server).shiftRevision(core.facility()),
+					List.copyOf(panel.choices)));
+		}
+		var common = new CommonDialogData(station.getBlockState().getBlock().getName(), Optional.empty(), true, false,
+				DialogAction.CLOSE, List.of(new PlainMessage(panel.body, 260)), panel.inputs);
+		actor.openDialog(Holder.direct(new MultiActionDialog(common, buttons,
+				panel.choices.isEmpty() ? Optional.empty() : Optional.of(close), 1)));
+	}
+
+	private static final class StationPanel {
+		private final List<Choice> choices = new ArrayList<>();
+		private final List<Input> inputs = new ArrayList<>();
+		private final MutableComponent body = Component.empty();
+
+		private void line(Component message) { body.append(message).append("\n"); }
+
+		void populate(ServerPlayer actor, StationBlock.Kind kind, StationNode core, FacilityService service, Progress state) {
+			line(text("energy", state.pendingEnergy(), state.target(), state.settledEnergy()));
+			var species = species(core);
+			if (core.claim() != null) line(text("specimen", species.toString(), state.researchPoints()));
+			else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
+			switch (kind) {
+				case CORE -> {
+					if (core.claim() == null) choices.add(new Choice(text("register"), (player, api, node, input) -> {
+						if (!node.register(player.level(), api)) return false;
+						StationDialogs.notify(player, "registered");
+						return true;
+					}));
+					else choices.add(new Choice(text("release"), (player, api, node, input) ->
+							report(player, node.release(player, api))));
+				}
+				case CONSOLE -> console(state);
+				case TERMINAL -> {
+					if (core.claim() != null) terminal(actor, core, service, state, species);
+				}
+				case BENCH -> {
+					if (core.claim() == null) return;
+					var recipes = service.available(actor, core.facility(), species);
+					if (recipes.isEmpty()) line(text("no_recipes"));
+					recipes.forEach((id, recipe) -> {
+						var materials = recipe.ingredients().stream().map(item -> item.count() + " × " + item.item())
+								.collect(Collectors.joining(", "));
+						line(text("cost", recipe.output().toString(), recipe.energy(), materials));
+						choices.add(new Choice(text("craft", recipe.output().toString()), (player, api, node, input) ->
+								report(player, api.manufacture(player, node.facility(), id, recipe))));
+					});
+				}
+			}
+		}
+
+		private void console(Progress state) {
+			if (!state.active()) {
+				inputs.add(new Input("target", new TextInput(200, text("target"), true, "10", 9, Optional.empty())));
+				choices.add(new Choice(text("begin"), (player, api, node, input) -> input.length() <= 9
+						&& input.matches("[1-9][0-9]*") && report(player, api.beginShift(player, node.facility(), Long.parseLong(input)))));
+				return;
+			}
+			if (state.pendingEnergy() >= state.target()) choices.add(new Choice(text("settle"), (player, api, node, input) ->
+					report(player, api.settleShift(player, node.facility()))));
+			inputs.add(new Input("target", new TextInput(230, text("confirm"), true, "", 4, Optional.empty())));
+			choices.add(new Choice(text("terminate"), (player, api, node, input) -> "STOP".equals(input)
+					&& report(player, api.terminateShift(player, node.facility(), 0))));
+		}
+
+		private void terminal(ServerPlayer actor, StationNode core, FacilityService service, Progress state, Identifier species) {
+			var program = service.program(species).orElse(null);
+			if (program == null) {
+				line(text("unavailable"));
+				return;
+			}
+			var work = service.status(actor, core.facility(), core.link().unit()).orElse(null);
+			if (work != null) {
+				line(text(work.paused() ? "paused" : "working", work.positive(), work.negative(), work.total()));
+				choices.add(new Choice(text("cancel"), (player, api, node, input) ->
+						report(player, api.cancel(player, node.facility(), node.link().unit()))));
+			} else if (state.active()) {
+				line(text("enter"));
+				for (var type : program.preferences().keySet().stream().sorted().toList()) {
+					var label = type.getNamespace().equals("lobecorp")
+							? Component.translatableWithFallback("screen.lobecorp.containment." + type.getPath(), type.toString())
+							: Component.literal(type.toString());
+					choices.add(new Choice(label, (player, api, node, input) -> {
+						var job = new Assignment(node.facility(), node.link().unit(), node.version(), species, type);
+						if (!api.start(player, player, job, new StationWork(node))) return false;
+						StationDialogs.notify(player, "enter");
+						return true;
+					}));
+				}
+			} else line(text("idle"));
+			program.stages().stream().filter(stage -> !state.unlockedStages().contains(stage.id())).findFirst().ifPresent(stage -> {
+				line(text("stage", stage.id().toString(), stage.points()));
+				choices.add(new Choice(text("unlock"), (player, api, node, input) ->
+						report(player, api.unlock(player, node.facility(), species, stage.id()))));
+			});
+		}
+
+		private static boolean report(ServerPlayer actor, boolean success) {
+			if (success) StationDialogs.notify(actor, "success");
+			return success;
+		}
+	}
+}

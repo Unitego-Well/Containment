@@ -50,6 +50,7 @@ final class FacilityLedger extends SavedData {
 		long target;
 		long pending;
 		long settled;
+		long shiftRevision;
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
@@ -102,6 +103,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
 		account.target = target;
+		account.shiftRevision++;
 		setDirty();
 		return true;
 	}
@@ -110,6 +112,8 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		return account != null && account.target > 0;
 	}
+
+	long shiftRevision(UUID id) { return accounts.get(id).shiftRevision; }
 
 	boolean award(UUID supervisor, UUID id, Identifier species, WorkProgram program, int positive) {
 		var account = owned(supervisor, id);
