@@ -19,6 +19,8 @@ public final class Employee extends PathfinderMob {
 	private UUID supervisor;
 	private UUID facility;
 	private BlockPos gate;
+	private BlockPos outer;
+	private boolean throughOuter;
 	private int leaving;
 
 	Employee(EntityType<? extends Employee> type, Level level) { super(type, level); }
@@ -48,6 +50,8 @@ public final class Employee extends PathfinderMob {
 
 	void travel(BlockPos entrance) {
 		gate = entrance;
+		outer = level().getBlockEntity(entrance) instanceof DoorAccess access ? access.paired() : null;
+		throughOuter = false;
 		leaving = 0;
 	}
 
@@ -55,29 +59,32 @@ public final class Employee extends PathfinderMob {
 	protected void customServerAiStep(ServerLevel level) {
 		super.customServerAiStep(level);
 		if (gate == null || tickCount % 5 != 0) return;
-		if (!level.isLoaded(gate) || !(level.getBlockState(gate).getBlock() instanceof AirlockBlock airlock)) {
+		boolean working = WorkPrograms.current(level.getServer()).queue.busy(getUUID());
+		var next = outer != null && !throughOuter ? outer : gate;
+		if (!level.isLoaded(next) || !(level.getBlockState(next).getBlock() instanceof AirlockBlock airlock)
+				|| level.getBlockEntity(next) instanceof DoorAccess access && !access.permits(this)) {
 			finish();
 			return;
 		}
-		var door = level.getBlockState(gate);
+		var door = level.getBlockState(next);
 		var facing = door.getValue(DoorBlock.FACING);
-		boolean working = WorkPrograms.current(level.getServer()).queue.busy(getUUID());
 		if (!working && ++leaving > 120) {
 			finish();
 			return;
 		}
 		var direction = working ? facing : facing.getOpposite();
-		var destination = gate.relative(direction);
+		var destination = next.relative(direction);
 		if (!level.isLoaded(destination)) return;
 		if (destination.closerToCenterThan(position(), 0.9)) {
-			if (!working) finish();
-			else getNavigation().stop();
+			getNavigation().stop();
+			if (outer != null && throughOuter != working) throughOuter = working;
+			else if (!working) finish();
 			return;
 		}
-		if (gate.closerToCenterThan(position(), 2.5) && !door.getValue(DoorBlock.OPEN)) {
-			if (!airlock.openFor(level, gate, door, 20)) return;
+		if (next.closerToCenterThan(position(), 2.5) && !door.getValue(DoorBlock.OPEN)) {
+			if (!airlock.openFor(level, next, door, 20)) return;
 		}
-		var target = level.getBlockState(gate).getValue(DoorBlock.OPEN) ? destination : gate.relative(direction.getOpposite());
+		var target = level.getBlockState(next).getValue(DoorBlock.OPEN) ? destination : next.relative(direction.getOpposite());
 		if (level.isLoaded(target) && (getNavigation().isDone() || tickCount % 20 == 0)) {
 			getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1);
 		}
@@ -86,6 +93,7 @@ public final class Employee extends PathfinderMob {
 	private void finish() {
 		getNavigation().stop();
 		gate = null;
+		outer = null;
 	}
 
 	@Override
@@ -94,6 +102,8 @@ public final class Employee extends PathfinderMob {
 		output.storeNullable("facility", UUIDUtil.CODEC, facility);
 		output.storeNullable("supervisor", UUIDUtil.CODEC, supervisor);
 		output.storeNullable("gate", BlockPos.CODEC, gate);
+		output.storeNullable("outer_gate", BlockPos.CODEC, outer);
+		output.putBoolean("through_outer", throughOuter);
 	}
 
 	@Override
@@ -102,5 +112,7 @@ public final class Employee extends PathfinderMob {
 		facility = input.read("facility", UUIDUtil.CODEC).orElse(null);
 		supervisor = input.read("supervisor", UUIDUtil.CODEC).orElse(null);
 		gate = input.read("gate", BlockPos.CODEC).orElse(null);
+		outer = input.read("outer_gate", BlockPos.CODEC).orElse(null);
+		throughOuter = input.getBooleanOr("through_outer", false);
 	}
 }

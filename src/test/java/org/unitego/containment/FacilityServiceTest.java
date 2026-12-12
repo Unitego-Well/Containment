@@ -583,6 +583,45 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void interlockChecksBothDoorIdentitiesAndNeverReadsAnUnloadedPartner() {
+			var outer = DOOR.north(3);
+			var innerAccess = new DoorAccess(DOOR, blocks.get(DOOR));
+			var outerAccess = new DoorAccess(outer, blocks.get(DOOR));
+			blocks.put(outer, blocks.get(DOOR));
+			blocks.put(outer.above(), blocks.get(DOOR.above()));
+			doReturn(innerAccess).when(level).getBlockEntity(DOOR);
+			doReturn(outerAccess).when(level).getBlockEntity(outer);
+			var linker = stack(FacilityBlocks.LINKER.get(), 1);
+			for (var access : List.of(innerAccess, outerAccess)) {
+				access.setLevel(level);
+				access.initialize(player);
+				core.link(player, linker);
+				assertTrue(access.select(player, linker));
+			}
+			assertTrue(innerAccess.select(player, linker));
+			assertTrue(outerAccess.select(player, linker));
+			assertEquals(outer, innerAccess.paired());
+			assertEquals(DOOR, outerAccess.paired());
+			assertTrue(innerAccess.canOpen(level));
+			door(Direction.SOUTH, true);
+			assertFalse(outerAccess.canOpen(level));
+			door(Direction.SOUTH, false);
+			when(level.isLoaded(outer)).thenReturn(false);
+			clearInvocations(level);
+			assertFalse(innerAccess.canOpen(level));
+			verify(level, never()).getBlockEntity(outer);
+			when(level.isLoaded(outer)).thenReturn(true);
+			var replacement = new DoorAccess(outer, blocks.get(outer));
+			replacement.setLevel(level);
+			replacement.initialize(player);
+			doReturn(replacement).when(level).getBlockEntity(outer);
+			assertFalse(innerAccess.canOpen(level));
+			assertTrue(innerAccess.select(player, linker));
+			assertTrue(innerAccess.select(player, linker));
+			assertTrue(innerAccess.canOpen(level));
+		}
+
+		@Test
 		void fullGateUsesOneAnchorAndFailsClosedWhenAnyPartIsMissing() {
 			for (var facing : Direction.Plane.HORIZONTAL) {
 				for (int index = 1; index < 6; index++) {

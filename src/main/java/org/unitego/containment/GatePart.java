@@ -2,8 +2,10 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -39,6 +41,15 @@ final class GatePart extends Block {
 	private static boolean matches(BlockState controller, BlockState state) {
 		return controller.getBlock() instanceof SecurityGate && controller.getValue(SecurityGate.LARGE)
 				&& state.getValue(FACING) == controller.getValue(FACING);
+	}
+
+	@Override
+	protected InteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos, Player player,
+	                                      InteractionHand hand, BlockHitResult hit) {
+		var anchor = anchor(pos, state);
+		if (!level.isLoaded(anchor)) return InteractionResult.FAIL;
+		var base = level.getBlockState(anchor);
+		return matches(base, state) ? ((SecurityGate) base.getBlock()).useItemOn(stack, base, level, anchor, player, hand, hit) : InteractionResult.FAIL;
 	}
 
 	@Override

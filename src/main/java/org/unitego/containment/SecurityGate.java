@@ -65,6 +65,7 @@ final class SecurityGate extends AirlockBlock {
 			return;
 		}
 		var facing = state.getValue(FACING);
+		initialize(level, pos, placer);
 		for (int index = 1; index < 6; index++) {
 			if (!level.setBlock(cell(pos, facing, index), part(facing, index), UPDATE_ALL)) {
 				level.destroyBlock(pos, true);

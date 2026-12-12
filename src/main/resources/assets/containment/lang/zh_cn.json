@@ -35,6 +35,7 @@
   "effect.lobecorp.happiness_exhaustion": "幸福透支",
   "effect.lobecorp.behavior_adjustment": "行为矫正",
   "effect.lobecorp.research_notes": "癫狂研究员的笔记本",
+  "station.containment.select_door": "再选同核心的门建立互锁，或重复选中以解绑。",
   "station.containment.unsealed": "房间不完整或区块未加载",
   "station.containment.stability": "稳定度 %s%% · 所需等级 %s",
   "station.containment.meltdown": "%s 融毁剩余 %s 秒",

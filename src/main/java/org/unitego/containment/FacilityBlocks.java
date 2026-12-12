@@ -47,6 +47,8 @@ final class FacilityBlocks {
 					.networkSynchronized(ByteBufCodecs.fromCodecWithRegistries(StationNode.Link.CODEC)).build());
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationNode>> CORE_ENTITY = ENTITIES.register(
 			"containment_core", () -> new BlockEntityType<>(StationNode::new, true, CORE.get()));
+	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<DoorAccess>> ACCESS = ENTITIES.register(
+			"door_access", () -> new BlockEntityType<>(DoorAccess::new, true, DOOR.get(), BLAST.get(), ENERGY.get()));
 	static final DeferredHolder<BlockEntityType<?>, BlockEntityType<StationNode>> STATION_ENTITY = ENTITIES.register(
 			"facility_station", () -> new BlockEntityType<>(StationNode::new, true, TERMINAL.get(), CONSOLE.get(), BENCH.get()));
 

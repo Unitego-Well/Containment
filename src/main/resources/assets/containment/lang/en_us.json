@@ -35,6 +35,7 @@
   "effect.lobecorp.happiness_exhaustion": "Happiness Exhaustion",
   "effect.lobecorp.behavior_adjustment": "Behavior Adjustment",
   "effect.lobecorp.research_notes": "Notes from a Crazed Researcher",
+  "station.containment.select_door": "Select another door on the same core to interlock, or select again to unlink.",
   "station.containment.unsealed": "Room incomplete or chunks unavailable",
   "station.containment.stability": "Stability %s%% • Required rating %s",
   "station.containment.meltdown": "%s meltdown in %s seconds",
