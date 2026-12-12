@@ -43,11 +43,11 @@ repositories {
             filter { includeModule("maven.modrinth", "jade") }
         }
     }
+    exclusiveContent {
+        forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
+        filter { includeGroup("com.geckolib") }
+    }
     if (testMods.isNotEmpty()) {
-        exclusiveContent {
-            forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }
-            filter { includeGroup("com.geckolib") }
-        }
         exclusiveContent {
             forRepository { maven("https://maven.theillusivec4.top/") }
             filter { includeGroup("top.theillusivec4.curios") }
@@ -56,6 +56,7 @@ repositories {
 }
 
 dependencies {
+    compileOnly("com.geckolib:geckolib-neoforge-26.1.2:5.5.3")
     if (seedVersion != null) api("org.unitego:SeedOfLight:$seedVersion")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")

@@ -9,6 +9,7 @@ import net.minecraft.client.renderer.entity.state.VillagerRenderState;
 import net.minecraft.resources.Identifier;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 
@@ -20,7 +21,8 @@ public final class EmployeeRenderer extends MobRenderer<Employee, VillagerRender
 	public static void register(EntityRenderersEvent.RegisterRenderers event) {
 		if (!Containment.STANDALONE) return;
 		event.registerEntityRenderer(Employees.TYPE.get(), EmployeeRenderer::new);
-		event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
+		if (ModList.get().isLoaded("geckolib")) AnimatedSweeperRenderer.register(event);
+		else event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
 		event.registerEntityRenderer(EggShell.TYPE.get(), context -> new ThrownItemRenderer<>(context, 1.2F, false));
 	}
 

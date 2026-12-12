@@ -47,6 +47,7 @@ public final class ClientSmoke {
 	private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
+	private CompletableFuture<Integer> sweeper;
 	private CompletableFuture<Boolean> applied;
 	private int frames;
 	private int cuts;
@@ -106,6 +107,8 @@ public final class ClientSmoke {
 				var server = game.getSingleplayerServer();
 				if (game.player == null || game.level == null || game.screen != null || server == null) return;
 				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
+				var supervisor = game.player.getUUID();
+				sweeper = server.submit(() -> specimen(Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor)), "sweeper", 0));
 				if (Boolean.getBoolean("containment.smokeContent")) {
 					var id = game.player.getUUID();
 					entities = server.submit(() -> {
@@ -117,6 +120,10 @@ public final class ClientSmoke {
 				phase = Phase.CONTENT;
 			}
 			case CONTENT -> {
+				if (!sweeper.isDone() || game.level == null || !(game.level.getEntity(sweeper.join()) instanceof Mob participant)) return;
+				var renderer = game.getEntityRenderDispatcher().getRenderer(participant).getClass().getSimpleName();
+				var expected = ModList.get().isLoaded("geckolib") ? "AnimatedSweeperRenderer" : "SweeperRenderer";
+				if (!expected.equals(renderer)) throw new IllegalStateException("Wrong sweeper renderer: " + renderer);
 				if (entities != null) {
 					if (!entities.isDone() || game.level == null || game.player == null) return;
 					for (int id : entities.join()) if (!(game.level.getEntity(id) instanceof Mob)) return;
@@ -124,6 +131,7 @@ public final class ClientSmoke {
 					LOGGER.info("SMOKE received both specimens and held item");
 					frames = 0;
 				}
+				LOGGER.info("SMOKE sweeper renderer={}", renderer);
 				var mapping = Objects.requireNonNull(KeyMapping.get("key.lobecorp.conductor.toggle"));
 				KeyMapping.click(mapping.getDefaultKey());
 				phase = Phase.CAMERA;
