@@ -263,6 +263,47 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void employeeDispatchChecksOwnershipAndUsesTheSameShift() {
+			assertSame(Employees.TYPE.get(), BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("lobecorp:facility_employee")));
+			click(choice(core, 0));
+			assertTrue(service.beginShift(player, core.facility(), 12));
+			var employee = mock(Employee.class);
+			var id = UUID.randomUUID();
+			when(level.getEntity(id)).thenReturn(employee);
+			when(employee.level()).thenReturn(level);
+			when(employee.isAlive()).thenReturn(true);
+			when(employee.getUUID()).thenReturn(id);
+			when(employee.getRandom()).thenReturn(RandomSource.create(1));
+			when(employee.position()).thenReturn(Vec3.atCenterOf(OUTSIDE));
+			when(employee.blockPosition()).thenReturn(OUTSIDE);
+			var station = terminal.getBlockPos();
+			when(employee.available(player, station, core.facility())).thenReturn(true);
+			var job = new Assignment(core.facility(), core.link().unit(), core.version(), COW, TYPE);
+			assertFalse(Employees.assign(player, station, id, service, core, job));
+			when(employee.serves(worker, core.facility())).thenReturn(true);
+			assertTrue(Employees.assign(player, station, id, service, core, job));
+			verify(employee).travel(DOOR);
+			assertFalse(Employees.assign(player, station, id, service, core, job));
+			advance(20);
+			assertTrue(service.status(player, core.facility(), job.unit()).orElseThrow().paused());
+			when(employee.blockPosition()).thenReturn(INSIDE);
+			advance(280);
+			assertEquals(12, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+			assertFalse(WorkPrograms.current(server).queue.busy(id));
+		}
+
+		@Test
+		void recruitmentRequiresEightEmeraldsAndNeverConsumesAnIncompleteFee() {
+			slots[1] = stack(Items.EMERALD, 3);
+			slots[3] = stack(Items.EMERALD, 4);
+			click(choice(console, 1));
+			assertTrue(Employees.fee(inventory).isEmpty());
+			verify(inventory, never()).removeItem(anyInt(), anyInt());
+			slots[4] = stack(Items.EMERALD, 9);
+			assertEquals(Map.of(1, 3, 3, 4, 4, 1), Employees.fee(inventory));
+		}
+
+		@Test
 		void actualButtonsReserveWaitForEntrySettleResearchAndManufactureOnce() {
 			reserve();
 			advance(12);

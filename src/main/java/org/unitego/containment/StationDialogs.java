@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -101,7 +102,7 @@ final class StationDialogs {
 			notify(actor, "denied");
 			return;
 		}
-		var panel = new StationPanel();
+		var panel = new StationPanel(station.getBlockPos());
 		panel.populate(actor, station.kind(), core, service, progress.get());
 		dialogs.show(actor, station, core, panel);
 	}
@@ -130,6 +131,9 @@ final class StationDialogs {
 	}
 
 	private static final class StationPanel {
+		private final BlockPos position;
+
+		StationPanel(BlockPos position) { this.position = position; }
 		private final List<Choice> choices = new ArrayList<>();
 		private final List<Input> inputs = new ArrayList<>();
 		private final MutableComponent body = Component.empty();
@@ -151,7 +155,12 @@ final class StationDialogs {
 					else choices.add(new Choice(text("release"), (player, api, node, input) ->
 							report(player, node.release(player, api))));
 				}
-				case CONSOLE -> console(state);
+				case CONSOLE -> {
+					console(state);
+					var station = position;
+					choices.add(new Choice(Component.translatable("screen.lobecorp.containment.employee_hire"),
+							(player, api, node, input) -> report(player, Employees.hire(player, station, node.facility()))));
+				}
 				case TERMINAL -> {
 					if (core.claim() != null) terminal(actor, core, service, state, species);
 				}
@@ -197,6 +206,8 @@ final class StationDialogs {
 						report(player, api.cancel(player, node.facility(), node.link().unit()))));
 			} else if (state.active()) {
 				line(text("enter"));
+				var station = position;
+				var employees = Employees.available(actor, station, core.facility());
 				for (var type : program.preferences().keySet().stream().sorted().toList()) {
 					var label = type.getNamespace().equals("lobecorp")
 							? Component.translatableWithFallback("screen.lobecorp.containment." + type.getPath(), type.toString())
@@ -207,6 +218,13 @@ final class StationDialogs {
 						StationDialogs.notify(player, "enter");
 						return true;
 					}));
+					for (var employee : employees) {
+						var id = employee.getUUID();
+						var name = employee.getName().copy().append(" #" + employee.getId());
+						choices.add(new Choice(Component.translatable("screen.lobecorp.containment.employee_assign", name, label),
+								(player, api, node, input) -> report(player, Employees.assign(player, station, id, api, node,
+										new Assignment(node.facility(), node.link().unit(), node.version(), species, type)))));
+					}
 				}
 			} else line(text("idle"));
 			program.stages().stream().filter(stage -> !state.unlockedStages().contains(stage.id())).findFirst().ifPresent(stage -> {

@@ -13,6 +13,7 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.lobecorp.world.entity.combat.ICombatant;
+import org.unitego.containment.Employee;
 
 import java.util.UUID;
 
@@ -29,8 +30,11 @@ public final class ConductorOrders {
 		NeoForge.EVENT_BUS.addListener(ConductorOrders::tick);
 	}
 
+	public static boolean assigned(Mob mob) { return mob.hasData(UNIT); }
+
 	static boolean controllable(Mob mob) {
-		return mob.isAlive() && !mob.isNoAi() && (!(mob instanceof ICombatant combatant) || combatant.acceptsConductorControl());
+		return mob.isAlive() && !mob.isNoAi() && !(mob instanceof Employee employee && employee.onDuty())
+				&& (!(mob instanceof ICombatant combatant) || combatant.acceptsConductorControl());
 	}
 
 	static boolean accept(Mob mob, ConductorData.Unit order) {

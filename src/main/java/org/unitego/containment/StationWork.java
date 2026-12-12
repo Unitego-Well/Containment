@@ -1,7 +1,10 @@
 package org.unitego.containment;
 
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 
@@ -11,6 +14,7 @@ final class StationWork implements FacilityService.Site {
 	private final StationNode.Link core;
 	private final StationNode.Claim specimen;
 	private final UUID facility;
+	private final UUID supervisor;
 	private FacilityRoom room;
 	private int waiting;
 	private int checks;
@@ -20,7 +24,10 @@ final class StationWork implements FacilityService.Site {
 		core = node.link();
 		specimen = node.claim();
 		facility = node.facility();
+		supervisor = node.owner();
 	}
+
+	BlockPos gate(Vec3 position) { return room.nearestDoor(position); }
 
 	@Override
 	public SiteStatus validate(LivingEntity worker, UUID unit, long claimVersion) {
@@ -28,24 +35,25 @@ final class StationWork implements FacilityService.Site {
 	}
 
 	SiteStatus validate(LivingEntity worker, UUID unit, long claimVersion, boolean finishing) {
-		if (!(worker instanceof ServerPlayer player) || !unit.equals(core.unit())) return SiteStatus.INVALID;
-		var level = player.level();
-		var node = core.resolve(level, player.getUUID());
+		if (!(worker.level() instanceof ServerLevel level) || !unit.equals(core.unit())) return SiteStatus.INVALID;
+		boolean staff = worker instanceof Employee employee && employee.serves(supervisor, facility) && !employee.isNoAi();
+		if (!staff && (!(worker instanceof ServerPlayer) || !supervisor.equals(worker.getUUID()))) return SiteStatus.INVALID;
+		var node = core.resolve(level, supervisor);
 		if (node == null || node.version() != claimVersion || !facility.equals(node.facility())
 				|| !specimen.equals(node.claim())) return SiteStatus.INVALID;
 		if (room != null && !room.loaded(level)) return SiteStatus.INVALID;
-		boolean verifyAll = room == null || finishing || ++checks % 10 == 0 || entered && !room.inside(player.blockPosition());
+		boolean verifyAll = room == null || finishing || ++checks % 10 == 0 || entered && !room.inside(worker.blockPosition());
 		if (room == null || (verifyAll ? !room.unchanged(level) : room.doorsChanged(level))) {
 			room = FacilityRoom.scan(level, node);
 		}
 		if (room == null || !specimen.present(level, room)) return SiteStatus.INVALID;
-		boolean inside = room.inside(player.blockPosition());
+		boolean inside = room.inside(worker.blockPosition());
 		if (!entered) {
-			if (waiting++ > 600 || !inside && !room.nearDoor(player.position(), 6)) return SiteStatus.INVALID;
+			if (waiting++ > 600 || !inside && !staff && !room.nearDoor(worker.position(), 6)) return SiteStatus.INVALID;
 			if (!inside || room.open()) return SiteStatus.PAUSED;
 			entered = true;
 		}
-		if (room.open() && room.nearDoor(player.position(), 3)) return SiteStatus.PAUSED;
+		if (room.open() && room.nearDoor(worker.position(), 3)) return SiteStatus.PAUSED;
 		if (!inside) return SiteStatus.LEFT;
 		return room.open() ? SiteStatus.PAUSED : SiteStatus.ACTIVE;
 	}

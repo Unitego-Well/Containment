@@ -66,6 +66,7 @@ final class StationNode extends BlockEntity {
 	StationBlock.Kind kind() { return ((StationBlock) getBlockState().getBlock()).kind; }
 	Link link() { return new Link(GlobalPos.of(level.dimension(), worldPosition), unit); }
 	UUID facility() { return facility; }
+	UUID owner() { return owner; }
 	Claim claim() { return claim; }
 	long version() { return version; }
 
@@ -122,7 +123,7 @@ final class StationNode extends BlockEntity {
 		var room = FacilityRoom.scan(level, this);
 		if (room == null || room.open()) return false;
 		var candidates = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity ->
-				!(entity instanceof Player) && entity.isAlive() && room.inside(entity.blockPosition())
+				!(entity instanceof Player || entity instanceof Employee) && entity.isAlive() && room.inside(entity.blockPosition())
 						&& service.program(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())).isPresent());
 		if (candidates.size() != 1) return false;
 		var specimen = candidates.getFirst();

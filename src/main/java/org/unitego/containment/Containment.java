@@ -13,9 +13,11 @@ import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 @Mod(Containment.ID)
 public final class Containment {
 	public static final String ID = "containment";
+	static final boolean STANDALONE = !ModList.get().isLoaded("lobecorp");
 
 	public Containment(IEventBus bus) {
-		if (!ModList.get().isLoaded("lobecorp")) {
+		if (STANDALONE) {
+			Employees.init(bus);
 			ConductorOrders.init(bus);
 			FacilityBlocks.init(bus);
 			NeoForge.EVENT_BUS.addListener(StationDialogs::click);

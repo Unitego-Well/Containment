@@ -69,6 +69,7 @@ final class WorkQueue {
 	}
 
 	boolean empty() { return units.isEmpty(); }
+	boolean busy(UUID worker) { return workers.contains(worker); }
 
 	boolean current(Session session) { return units.get(session.assignment.unit()) == session; }
 

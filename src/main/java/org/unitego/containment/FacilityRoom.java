@@ -12,6 +12,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayDeque;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -27,6 +28,10 @@ final class FacilityRoom {
 
 	AABB bounds() { return bounds; }
 	boolean inside(BlockPos position) { return interior.contains(position); }
+
+	BlockPos nearestDoor(Vec3 position) {
+		return doors.stream().min(Comparator.comparingDouble(door -> door.distToCenterSqr(position))).orElseThrow();
+	}
 
 	boolean nearDoor(Vec3 position, int distance) {
 		for (var door : doors) if (door.closerToCenterThan(position, distance)) return true;
