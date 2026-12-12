@@ -14,6 +14,11 @@ final class WorkClock {
 		return progress() + 1.0 / currentDuration >= 1 - ROUNDING_TOLERANCE;
 	}
 
+	int offset(int index, int count) {
+		int elapsed = (int) Math.floor(progress() * duration + ROUNDING_TOLERANCE);
+		return elapsed - duration * (index + 1) / (count + 1);
+	}
+
 	void advance(int currentDuration) {
 		if (currentDuration != duration) {
 			previousProgress = progress();

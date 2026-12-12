@@ -37,10 +37,12 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -57,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -263,6 +266,44 @@ class FacilityServiceTest {
 			click(begin);
 			click(choice(terminal, 0));
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		@Test
+		void workCueGrantsExactlyOneGuardAfterServerValidation() {
+			var programs = new WorkPrograms();
+			var data = pack("containment/work_programs", COW, """
+					{"boxes":4,"preferences":{"lobecorp:instinct":0.4}}
+					""");
+			programs.apply(programs.prepare(data, null), data, null);
+			doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
+			var random = mock(RandomSource.class);
+			when(random.nextDouble()).thenReturn(0.5);
+			when(player.getRandom()).thenReturn(random);
+			when(player.getMainHandItem()).thenReturn(ItemStack.EMPTY);
+			when(player.getEyePosition()).thenReturn(Vec3.ZERO);
+			when(player.getViewVector(1)).thenReturn(new Vec3(0, 0, 1));
+			when(specimen.getEyePosition()).thenReturn(new Vec3(0, 0, 2));
+			when(level.clip(any())).thenReturn(BlockHitResult.miss(Vec3.ZERO, Direction.UP, INSIDE));
+			var sent = new AtomicReference<WorkCue>();
+			try (var packets = mockStatic(PacketDistributor.class, call -> {
+				if (call.getArgument(1) instanceof WorkCue cue) sent.set(cue);
+				return null;
+			})) {
+				reserve();
+				move(INSIDE);
+				advance(50);
+				var cue = sent.get();
+				assertNotNull(cue);
+				assertFalse(programs.queue.respond(player, new WorkCue(cue.unit(), UUID.randomUUID(), cue.work(), cue.focus())));
+				when(player.distanceToSqr(specimen)).thenReturn(100D);
+				assertFalse(programs.queue.respond(player, cue));
+				when(player.distanceToSqr(specimen)).thenReturn(4D);
+				assertTrue(programs.queue.respond(player, cue));
+				assertFalse(programs.queue.respond(player, cue));
+				advance(230);
+				assertEquals(1, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+				assertFalse(programs.queue.respond(player, sent.get()));
+			}
 		}
 
 		@Test

@@ -39,6 +39,20 @@ class FacilityLedgerTest {
 	}
 
 	@Test
+	void opportunitiesRespectBeatWidthAndSpeedChanges() {
+		var clock = new WorkClock(280);
+		var beat = Identifier.parse("lobecorp:attachment");
+		for (int tick = 0; tick < 50; tick++) clock.advance(280);
+		assertEquals(0, WorkOpportunity.window(clock, 4, WorkOpportunity.INSIGHT));
+		assertEquals(-1, WorkOpportunity.window(clock, 4, beat));
+		for (int tick = 0; tick < 20; tick++) clock.advance(280);
+		assertEquals(0, WorkOpportunity.window(clock, 4, beat));
+		for (int tick = 0; tick < 6; tick++) clock.advance(200);
+		assertEquals(-1, WorkOpportunity.window(clock, 4, beat));
+		assertEquals(0, WorkOpportunity.window(clock, 4, WorkOpportunity.REPRESSION));
+	}
+
+	@Test
 	void preservesEnergyAndOrderedResearchAcrossNbtReload() {
 		var stranger = UUID.randomUUID();
 		assertFalse(ledger.begin(stranger, facility, 1));

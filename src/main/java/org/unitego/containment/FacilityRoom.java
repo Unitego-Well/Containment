@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -25,9 +26,15 @@ final class FacilityRoom {
 	private final Map<BlockPos, BlockState> structure = new HashMap<>();
 	private final Map<Long, BlockPos> chunks = new HashMap<>();
 	private AABB bounds;
+	private List<BlockPos> scanTargets;
 
 	AABB bounds() { return bounds; }
 	boolean inside(BlockPos position) { return interior.contains(position); }
+
+	BlockPos scanPoint(int index) {
+		if (scanTargets == null) scanTargets = interior.stream().sorted().toList();
+		return scanTargets.get(index * scanTargets.size() / 3);
+	}
 
 	BlockPos nearestDoor(Vec3 position) {
 		return doors.stream().min(Comparator.comparingDouble(door -> door.distToCenterSqr(position))).orElseThrow();

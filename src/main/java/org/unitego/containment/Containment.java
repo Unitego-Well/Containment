@@ -17,6 +17,7 @@ public final class Containment {
 
 	public Containment(IEventBus bus) {
 		if (STANDALONE) {
+			bus.addListener(WorkCue::register);
 			Employees.init(bus);
 			ConductorOrders.init(bus);
 			FacilityBlocks.init(bus);

@@ -2,6 +2,7 @@ package org.unitego.containment;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -27,7 +28,8 @@ final class WorkQueue {
 		final Assignment assignment;
 		final WorkProgram program;
 		final Site site;
-		private final WorkClock clock = new WorkClock(280);
+		final WorkClock clock = new WorkClock(280);
+		private final WorkOpportunity opportunity = new WorkOpportunity();
 		private int processed;
 		private int positive;
 		private boolean paused;
@@ -55,10 +57,12 @@ final class WorkQueue {
 			clock.advance(duration(speed));
 			int due = clock.boxesDue(program.boxes());
 			double chance = Math.clamp(program.preferences().get(assignment.workType()) + bonus / 100, 0, 1);
+			if (site instanceof StationWork station) opportunity.advance(this, station, actor, chance, random);
 			while (processed < due) {
 				processed++;
-				if (random.nextDouble() < chance) positive++;
-				else if (site instanceof StationWork station && !WorkRetaliation.apply(station, this, actor)) return false;
+				boolean assisted = opportunity.consume();
+				if (random.nextDouble() < chance + (assisted ? 0.15 : 0)) positive++;
+				else if (!assisted && site instanceof StationWork station && !WorkRetaliation.apply(station, this, actor)) return false;
 			}
 			return true;
 		}
@@ -75,6 +79,13 @@ final class WorkQueue {
 
 	boolean empty() { return units.isEmpty(); }
 	boolean busy(UUID worker) { return workers.contains(worker); }
+
+	boolean respond(ServerPlayer player, WorkCue cue) {
+		var session = units.get(cue.unit());
+		return session != null && !session.paused && session.worker.equals(player.getUUID())
+				&& player.isAlive() && !player.isSpectator() && session.dimension == player.level().dimension()
+				&& session.site instanceof StationWork station && session.opportunity.respond(player, cue, session, station);
+	}
 
 	boolean current(Session session) { return units.get(session.assignment.unit()) == session; }
 

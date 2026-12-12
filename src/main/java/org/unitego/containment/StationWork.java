@@ -30,6 +30,7 @@ final class StationWork implements FacilityService.Site {
 	}
 
 	BlockPos gate(Vec3 position) { return room.nearestDoor(position); }
+	BlockPos scanPoint(int index) { return room.scanPoint(index); }
 
 	LivingEntity specimen(ServerLevel level) {
 		return level.getEntity(specimen.entity()) instanceof LivingEntity living ? living : null;
