@@ -25,6 +25,12 @@ if (headlessGame) {
 repositories {
     mavenLocal()
     mavenCentral()
+    if (headlessGame && testMods.any { it.startsWith("maven.modrinth:jade:") }) {
+        exclusiveContent {
+            forRepository { maven("https://api.modrinth.com/maven") }
+            filter { includeModule("maven.modrinth", "jade") }
+        }
+    }
     if (testMods.isNotEmpty()) {
         exclusiveContent {
             forRepository { maven("https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/") }

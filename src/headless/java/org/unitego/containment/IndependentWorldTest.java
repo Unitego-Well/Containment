@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import com.mojang.authlib.GameProfile;
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -8,6 +9,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -16,6 +18,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
@@ -32,6 +35,7 @@ import org.unitego.lobecorp.integration.HeadlessTestServer;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
@@ -57,12 +61,17 @@ class IndependentWorldTest {
 		var profile = new GameProfile(UUID.randomUUID(), "Supervisor");
 		UUID facility;
 		UUID subject;
+		UUID remains;
 		try (var server = HeadlessTestServer.start(directory)) {
 			var service = verifyProviders(server);
 			checkGifts(server);
 			var level = server.overworld();
 			server.loadTickingChunk(CORE);
-			subject = prepareSubject(level);
+			var cow = prepareSubject(level);
+			subject = cow.getUUID();
+			var snapshot = Remains.capture(level, cow);
+			assertTrue(level.addFreshEntity(snapshot));
+			remains = snapshot.getUUID();
 			var player = server.createPlayer(profile);
 			player.setPos(Vec3.atBottomCenterOf(CORE.south(2)));
 			place(player, CORE, FacilityBlocks.CORE.get());
@@ -72,6 +81,11 @@ class IndependentWorldTest {
 			facility = core.facility();
 			assertFalse(service.beginShift(server.createPlayer("Visitor"), facility, 30));
 			assertTrue(service.beginShift(player, facility, 30));
+			var programs = WorkPrograms.current(server);
+			server.reloadResources(server.getPackRepository().getSelectedIds()).join();
+			assertNotSame(programs, WorkPrograms.current(server));
+			assertTrue(verifyProviders(server).progress(player, facility, SPECIES).orElseThrow().active());
+			checkGifts(server);
 			place(player, GATE, FacilityBlocks.BLAST.get());
 			checkGate(level, false);
 			FacilityBlocks.BLAST.get().setOpen(player, level, level.getBlockState(GATE), GATE, true);
@@ -94,10 +108,13 @@ class IndependentWorldTest {
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
 			assertEquals(new CombatAttachments.Balances(7, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
 			assertTrue(restored.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
+			var snapshot = assertInstanceOf(Remains.class, server.overworld().getEntity(remains));
+			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
+			checkVisual(server.overworld(), snapshot);
 		}
 	}
 
-	private static UUID prepareSubject(ServerLevel level) {
+	private static Mob prepareSubject(ServerLevel level) {
 		var subject = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
 		assertNotNull(subject);
 		subject.setNoAi(true);
@@ -110,7 +127,23 @@ class IndependentWorldTest {
 		subject.getData(CombatAttachments.BREAK).putBoolean("panic_broken", true);
 		assertTrue(level.addFreshEntity(subject));
 		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 3F)));
-		return subject.getUUID();
+		return subject;
+	}
+
+	private static void checkVisual(ServerLevel level, Remains snapshot) {
+		var receiver = Remains.TYPE.get().create(level, EntitySpawnReason.LOAD);
+		assertNotNull(receiver);
+		var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), level.registryAccess());
+		try {
+			snapshot.writeSpawnData(buffer);
+			receiver.readSpawnData(buffer);
+			assertFalse(buffer.isReadable());
+			assertNotNull(receiver.visual());
+			assertEquals(EntityType.COW, receiver.visual().getType());
+			assertTrue(receiver.snapshot().isEmpty());
+		} finally {
+			buffer.release();
+		}
 	}
 
 	private static void checkGifts(HeadlessTestServer server) {
