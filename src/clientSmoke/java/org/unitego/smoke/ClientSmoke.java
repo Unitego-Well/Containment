@@ -6,11 +6,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
@@ -22,6 +25,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.unitego.containment.ConductorScreen;
+import org.unitego.containment.conductor.ConductorData;
 import org.unitego.smoke.mixin.ConductorAccess;
 
 import java.nio.file.Path;
@@ -32,12 +36,14 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, RETURN, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, CONTENT, CAMERA, SKILL, EFFECT, RETURN, SAVE, DONE }
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
+	private static final Identifier GUARD = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
 	private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
+	private CompletableFuture<Boolean> applied;
 	private int frames;
 
 	public ClientSmoke() {
@@ -50,9 +56,16 @@ public final class ClientSmoke {
 		if (!(type.create(level, EntitySpawnReason.COMMAND) instanceof Mob mob)) throw new IllegalStateException(name);
 		var forward = player.getLookAngle();
 		mob.setPos(player.position().add(forward.scale(5)).add(forward.z * side, 0, -forward.x * side));
-		mob.setNoAi(true);
+		boolean commandable = name.equals("the_queen_of_hatred");
+		mob.setNoAi(!commandable);
 		mob.setNoGravity(true);
 		if (!level.addFreshEntity(mob)) throw new IllegalStateException(name);
+		if (commandable) {
+			var roster = ConductorData.get(level.getServer());
+			var team = "supervisor/" + player.getUUID();
+			roster.putTeam(team);
+			if (!roster.join(mob, team)) throw new IllegalStateException("Cannot add test member");
+		}
 		return mob.getId();
 	}
 
@@ -113,8 +126,41 @@ public final class ClientSmoke {
 				if (!camera.isDetached() || Math.abs(camera.xRot() - 58) > 0.01) throw new IllegalStateException("Camera not aligned");
 				if (((ConductorAccess) game.screen).smoke$token().equals(new UUID(0, 0))) return;
 				LOGGER.info("SMOKE conductor detached={} pitch={} response=true", camera.isDetached(), camera.xRot());
+				if (entities != null) {
+					if (((ConductorAccess) game.screen).smoke$members().size() != 1) throw new IllegalStateException("Unexpected test roster");
+					screen.mouseClicked(new MouseButtonEvent(15, 34, new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0)), false);
+					phase = Phase.SKILL;
+					frames = 0;
+					return;
+				}
 				phase = Phase.RETURN;
 				screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_K, 0, 0));
+			}
+			case SKILL -> {
+				if (++frames > 120) throw new IllegalStateException("No skill response");
+				var skills = ((ConductorAccess) game.screen).smoke$skills();
+				if (skills.isEmpty()) return;
+				var guard = skills.stream().filter(skill -> skill.id().equals(GUARD)).findFirst().orElseThrow();
+				if (guard.targeted() || guard.remainingTicks() != 0) throw new IllegalStateException("Invalid guard offer");
+				game.screen.mouseClicked(new MouseButtonEvent(game.screen.width - 20, 34 + 20 * skills.indexOf(guard),
+						new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0)), false);
+				phase = Phase.EFFECT;
+				frames = 0;
+			}
+			case EFFECT -> {
+				if (++frames > 120) throw new IllegalStateException("No skill effect");
+				if (frames < 25 || ((ConductorAccess) game.screen).smoke$skills().stream()
+						.noneMatch(skill -> skill.id().equals(GUARD) && skill.remainingTicks() > 0)) return;
+				if (applied == null) {
+					var server = Objects.requireNonNull(game.getSingleplayerServer());
+					int queen = entities.join()[1];
+					applied = server.submit(() -> server.overworld().getEntity(queen) instanceof Mob mob && mob.hasEffect(MobEffects.RESISTANCE));
+				}
+				if (!applied.isDone()) return;
+				if (!applied.join()) throw new IllegalStateException("Server did not apply guard");
+				LOGGER.info("SMOKE selected member, cast guard and verified server effect and cooldown");
+				phase = Phase.RETURN;
+				game.screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_K, 0, 0));
 			}
 			case RETURN -> {
 				if (game.screen != null || game.gameRenderer.getMainCamera().isDetached()) return;
