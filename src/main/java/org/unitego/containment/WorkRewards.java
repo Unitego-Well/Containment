@@ -3,7 +3,7 @@ package org.unitego.containment;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.resource.ListenerKey;
 import org.unitego.seedoflight.api.containment.GatherWorkRewardsEvent;
@@ -42,15 +42,11 @@ final class WorkRewards extends RuleFiles<WorkReward> {
 				handlers.remove(id);
 				return;
 			}
-			var pool = new RewardPool<>(rule, entry -> items.resolve(entry.item()).map(item -> {
-				var stack = new ItemStack(item, entry.count());
-				if (stack.getCount() > stack.getMaxStackSize()) {
-					throw new IllegalArgumentException("Stack limit exceeded in " + id + ": " + entry.item());
-				}
-				return stack;
-			}));
+			var pool = new RewardPool<>(rule, entry -> items.resolve(entry.item())
+					.map(item -> new ItemStackTemplate(item, entry.count())));
 			handlers.put(id, new GatherWorkRewardsEvent.Callback(rule.species(), (context, output) ->
-					pool.draw(context.workType(), context.positiveRatio(), context.worker().getRandom()).ifPresent(output)));
+					pool.draw(context.workType(), context.positiveRatio(), context.worker().getRandom())
+							.map(ItemStackTemplate::create).filter(stack -> !stack.isEmpty()).ifPresent(output)));
 		});
 		var index = new HashMap<Identifier, List<Handler>>();
 		handlers.values().forEach(callback -> index.computeIfAbsent(callback.species(), ignored -> new ArrayList<>())

@@ -12,6 +12,15 @@ java.withSourcesJar()
 val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
 val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
+val headlessGame = providers.gradleProperty("headlessGame").orNull.toBoolean()
+if (headlessGame) {
+    val fixture = file("../Lobecorp/src/headless/java")
+    require(fixture.isDirectory) { "Headless tests require the sibling Lobecorp test fixture" }
+    sourceSets.test {
+        java.srcDir(fixture)
+        java.srcDir("src/headless/java")
+    }
+}
 
 repositories {
     mavenLocal()
@@ -71,5 +80,12 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
 tasks.test {
     useJUnitPlatform()
     systemProperty("containment.testMods", testMods.joinToString(","))
+    if (headlessGame) {
+        useJUnitPlatform { includeTags("headless-game") }
+        outputs.upToDateWhen { false }
+        providers.gradleProperty("legacyWorldCopy").orNull?.let {
+            systemProperty("containment.legacyWorldCopy", file(it).absolutePath)
+        }
+    }
 }
 publishing.publications.register<MavenPublication>("mod") { from(components["java"]) }

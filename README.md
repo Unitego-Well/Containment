@@ -4,6 +4,8 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 
 内置内容由已安装的 Mod 提供。没有异想体时不生成替代档案；第三方仍可提交自己的工作上下文。Java API 与数据包走相同的服务端结算。不会因为可选物品不存在而创建空气物品或扣除代价。
 
+显式授权后可在同级检出 Lobecorp 时运行 `./gradlew -PheadlessGame=true test`。该模式只跑无头世界用例，复用测试服务器源码，不加载旧宿主。可选 `-PlegacyWorldCopy=<离线世界副本的绝对路径>` 再复制到临时目录验证旧版主世界收容核心，要求账本非空且对应核心仍存在。普通 `test` 不启动服务器。检查 `build/minecraft-junit/logs/latest.log` 中的缺失注册项和存档警告，核心验证通过不表示可安全从原世界移除 Mod。
+
 ## 玩家操作
 
 独立版在创造模式的功能方块栏提供收容核心、隔离门、设施连接器、工作终端、总控台、报警灯和 E.G.O 研发台。安装旧 `lobecorp` 时仍由旧宿主接管。迁移请使用世界副本。
@@ -137,6 +139,8 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 ```
 
 服务器通过 `/reload` 重新收集 Java 默认规则和数据包。同 ID 先按资源包优先级选取，再覆盖 Java 注册；移除数据包后恢复默认。格式非法时报告资源路径并拒绝该次重载。Java 接口见 SeedOfLight 仓库的 `GatherWorkRewardsEvent`、`GatherBlueprintsEvent`、`WorkCompletedEvent`、`QueryBlueprintsEvent`。
+
+奖励池重载时只解析已注册物品和数量，抽中后使用原版物品模板创建新栈。实际堆叠上限由绑定后的物品组件决定，超限时原版记录警告并跳过该次发放。
 
 ## 指挥家
 
