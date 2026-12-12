@@ -1,0 +1,211 @@
+package org.unitego.containment;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.dialog.ActionButton;
+import net.minecraft.server.dialog.CommonButtonData;
+import net.minecraft.server.dialog.CommonDialogData;
+import net.minecraft.server.dialog.DialogAction;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.CustomAll;
+import net.minecraft.server.dialog.body.PlainMessage;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import org.unitego.containment.conductor.ConductorData;
+import org.unitego.containment.conductor.ConductorData.OrderType;
+import org.unitego.containment.conductor.ConductorOrders;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+final class ConductorPanel {
+	record Open() implements CustomPacketPayload {
+		static final Open REQUEST = new Open();
+		static final Type<Open> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Containment.ID, "conductor"));
+		@Override public Type<Open> type() { return TYPE; }
+	}
+
+	private enum Command { JOIN, RELEASE, MOVE, RETURN, STOP, ATTACK }
+	private record Session(UUID key, int opened, ResourceKey<Level> level, UUID target, BlockPos destination,
+	                       List<UUID> members, List<Command> actions) {}
+	private final Map<UUID, Session> sessions = new HashMap<>();
+
+	static void register(RegisterPayloadHandlersEvent event) {
+		event.registrar("1").playToServer(Open.TYPE, StreamCodec.unit(Open.REQUEST), (request, context) -> {
+			if (context.player() instanceof ServerPlayer actor && eligible(actor)) {
+				WorkPrograms.current(actor.level().getServer()).conductor.open(actor);
+			}
+		});
+	}
+
+	private static boolean eligible(ServerPlayer actor) {
+		return actor.isAlive() && !actor.isSpectator() && actor.level().getServer().getPlayerList().getPlayer(actor.getUUID()) == actor;
+	}
+
+	static boolean permitted(ServerPlayer actor, Mob mob) {
+		return actor.level() == mob.level() && ConductorOrders.controllable(mob) && actor.distanceToSqr(mob) <= 64 * 64
+				&& (mob instanceof Employee employee ? employee.supervisedBy(actor.getUUID())
+				: actor.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER));
+	}
+
+	private static String team(ServerPlayer actor) { return "supervisor/" + actor.getUUID(); }
+
+	private static boolean member(ServerPlayer actor, ConductorData data, Mob mob) {
+		if (!permitted(actor, mob) || !ConductorOrders.assigned(mob)) return false;
+		var unit = data.unit(mob.getUUID());
+		return unit != null && team(actor).equals(unit.team());
+	}
+
+	private static Mob sight(ServerPlayer actor, Vec3 end) {
+		var eye = actor.getEyePosition();
+		Mob nearest = null;
+		double distance = eye.distanceToSqr(end);
+		for (var mob : actor.level().getEntitiesOfClass(Mob.class, new AABB(eye, end).inflate(0.3), Mob::isAlive)) {
+			var hit = mob.getBoundingBox().inflate(0.15).clip(eye, end);
+			if (hit.isEmpty() || eye.distanceToSqr(hit.get()) >= distance || !actor.hasLineOfSight(mob)) continue;
+			distance = eye.distanceToSqr(hit.get());
+			nearest = mob;
+		}
+		return nearest;
+	}
+
+	void expire(int now) { sessions.values().removeIf(session -> now - session.opened >= 600); }
+
+	void open(ServerPlayer actor) {
+		var level = actor.level();
+		int now = level.getServer().getTickCount();
+		var previous = sessions.get(actor.getUUID());
+		if (previous != null && now - previous.opened < 5) return;
+		var data = ConductorData.get(level.getServer());
+		var hit = actor.pick(32, 1, false);
+		var target = sight(actor, hit.getLocation());
+		var destination = hit instanceof BlockHitResult block && hit.getType() == HitResult.Type.BLOCK
+				? block.getBlockPos().relative(block.getDirection()) : null;
+		var members = level.getEntitiesOfClass(Mob.class, actor.getBoundingBox().inflate(64), mob -> member(actor, data, mob))
+				.stream().sorted(Comparator.comparing(Mob::getUUID)).limit(32).toList();
+		var buttons = new ArrayList<ActionButton>();
+		var actions = new ArrayList<Command>();
+		var key = UUID.randomUUID();
+		var body = StationDialogs.text("squad", members.size()).copy();
+		for (var mob : members) {
+			var order = data.unit(mob.getUUID()).order();
+			body.append("\n").append(mob.getName()).append(" #" + mob.getId() + " · " + order.name());
+		}
+		if (target != null) {
+			body.append("\n").append(StationDialogs.text("pointed", target.getName()));
+			if (member(actor, data, target)) actions.add(Command.RELEASE);
+			else if (permitted(actor, target) && data.unit(target.getUUID()) == null && !ConductorOrders.assigned(target)) actions.add(Command.JOIN);
+			if (!(target instanceof Employee) && !members.isEmpty() && data.unit(target.getUUID()) == null) actions.add(Command.ATTACK);
+		}
+		if (!members.isEmpty()) {
+			if (destination != null) actions.add(Command.MOVE);
+			actions.add(Command.RETURN);
+			actions.add(Command.STOP);
+		}
+		for (var action : actions) {
+			var payload = new CompoundTag();
+			payload.putString("token", key.toString());
+			payload.putInt("choice", buttons.size());
+			var label = switch (action) {
+				case JOIN -> StationDialogs.text("join");
+				case RETURN -> Component.translatable("screen.lobecorp.conductor.order_return");
+				default -> Component.translatable("screen.lobecorp.conductor." + action.name().toLowerCase(Locale.ROOT));
+			};
+			buttons.add(new ActionButton(new CommonButtonData(label, 150), Optional.of(new CustomAll(Open.TYPE.id(), Optional.of(payload)))));
+		}
+		var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), 150), Optional.empty());
+		if (buttons.isEmpty()) buttons.add(close);
+		sessions.put(actor.getUUID(), new Session(key, now, level.dimension(), target == null ? null : target.getUUID(), destination,
+				members.stream().map(Mob::getUUID).toList(), List.copyOf(actions)));
+		var common = new CommonDialogData(Component.translatable("screen.lobecorp.conductor.title"), Optional.empty(), true, false,
+				DialogAction.CLOSE, List.of(new PlainMessage(body, 280)), List.of());
+		actor.openDialog(Holder.direct(new MultiActionDialog(common, buttons, actions.isEmpty() ? Optional.empty() : Optional.of(close), 2)));
+	}
+
+	static void click(CustomClickActionEvent event) {
+		if (!Open.TYPE.id().equals(event.getIdentifier())) return;
+		event.setCanceled(true);
+		var actor = event.getPlayer();
+		if (actor == null || !eligible(actor) || !(event.getPayload() instanceof CompoundTag input)) return;
+		var panel = WorkPrograms.current(actor.level().getServer()).conductor;
+		StationDialogs.notify(actor, panel.submit(actor, input) ? "success" : "failed");
+	}
+
+	boolean submit(ServerPlayer actor, CompoundTag input) {
+		var session = sessions.get(actor.getUUID());
+		if (session == null || !session.key.toString().equals(input.getStringOr("token", ""))) return false;
+		sessions.remove(actor.getUUID());
+		var level = actor.level();
+		int choice = input.getIntOr("choice", -1);
+		if (level.dimension() != session.level || level.getServer().getTickCount() - session.opened >= 600
+				|| choice < 0 || choice >= session.actions.size()) return false;
+		var action = session.actions.get(choice);
+		var data = ConductorData.get(level.getServer());
+		Mob target = session.target != null && level.getEntity(session.target) instanceof Mob mob ? mob : null;
+		if (action == Command.JOIN || action == Command.RELEASE || action == Command.ATTACK) {
+			if (target == null || !target.isAlive() || actor.distanceToSqr(target) > 32 * 32 || !actor.hasLineOfSight(target)) return false;
+			if (action == Command.RELEASE) {
+				if (!member(actor, data, target)) return false;
+				data.remove(session.target);
+				return true;
+			}
+			if (data.unit(session.target) != null || ConductorOrders.assigned(target)) return false;
+			if (action == Command.JOIN) {
+				if (!permitted(actor, target)) return false;
+				data.putTeam(team(actor));
+				return data.join(target, team(actor));
+			}
+			if (target instanceof Employee || actor.isAlliedTo(target)) return false;
+		}
+		int issued = 0;
+		for (var id : session.members) {
+			if (!(level.getEntity(id) instanceof Mob mob) || !member(actor, data, mob)) continue;
+			var order = switch (action) {
+				case MOVE -> OrderType.MOVE;
+				case RETURN -> OrderType.RETURN;
+				case ATTACK -> OrderType.ATTACK;
+				case STOP -> OrderType.NONE;
+				default -> throw new IllegalStateException();
+			};
+			if (order == OrderType.ATTACK && !data.canTarget(id, target)) continue;
+			var unit = data.unit(id);
+			var destination = switch (order) {
+				case MOVE -> slot(session.destination, issued, session.members.size());
+				case RETURN -> unit.origin() == null ? mob.position() : unit.origin().vector();
+				case ATTACK -> target.position();
+				default -> mob.position();
+			};
+			var pos = BlockPos.containing(destination);
+			if (!level.isLoaded(pos) || !level.getWorldBorder().isWithinBounds(pos) || level.isOutsideBuildHeight(pos)) continue;
+			if (order == OrderType.MOVE && actor.position().distanceToSqr(destination) > 40 * 40) continue;
+			data.update(id, state -> state.command(order, order == OrderType.ATTACK ? session.target : null, destination));
+			issued++;
+		}
+		return issued > 0;
+	}
+
+	static Vec3 slot(BlockPos center, int index, int count) {
+		int width = (int) Math.ceil(Math.sqrt(count));
+		return Vec3.atBottomCenterOf(center.offset(2 * (index % width) - width + 1, 0, 2 * (index / width) - (count - 1) / width));
+	}
+}

@@ -36,7 +36,7 @@ final class Employees {
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
 		bus.addListener((EntityAttributeCreationEvent event) -> event.put(TYPE.get(), Mob.createMobAttributes()
-				.add(Attributes.MOVEMENT_SPEED, 0.3).add(Attributes.FOLLOW_RANGE, 64)
+				.add(Attributes.MOVEMENT_SPEED, 0.3).add(Attributes.FOLLOW_RANGE, 64).add(Attributes.ATTACK_DAMAGE, 2)
 				.add(CombatAttributes.WORK_SPEED).add(CombatAttributes.WORK_SUCCESS).build()));
 	}
 

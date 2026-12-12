@@ -17,6 +17,7 @@ final class WorkPrograms extends RuleFiles<WorkProgram> {
 	private Map<Identifier, WorkProgram> programs = Map.of();
 	final WorkQueue queue = new WorkQueue();
 	final StationDialogs dialogs = new StationDialogs();
+	final ConductorPanel conductor = new ConductorPanel();
 
 	WorkPrograms() { super("work_programs", WorkProgram.CODEC); }
 

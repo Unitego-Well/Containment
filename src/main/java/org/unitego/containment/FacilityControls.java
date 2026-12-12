@@ -16,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 @EventBusSubscriber(modid = Containment.ID, value = Dist.CLIENT)
 public final class FacilityControls {
 	private static KeyMapping work;
+	private static KeyMapping conductor;
 	private static WorkCue cue;
 	private static int remaining;
 
@@ -26,6 +27,8 @@ public final class FacilityControls {
 		event.registerCategory(category);
 		work = new KeyMapping("key.lobecorp.containment.work", GLFW.GLFW_KEY_R, category);
 		event.register(work);
+		conductor = new KeyMapping("key.lobecorp.conductor.toggle", GLFW.GLFW_KEY_K, category);
+		event.register(conductor);
 	}
 
 	@SubscribeEvent
@@ -43,6 +46,9 @@ public final class FacilityControls {
 	public static void tick(ClientTickEvent.Post event) {
 		if (work == null) return;
 		var minecraft = Minecraft.getInstance();
+		while (conductor.consumeClick()) {
+			if (minecraft.player != null && minecraft.screen == null) ClientPacketDistributor.sendToServer(ConductorPanel.Open.REQUEST);
+		}
 		if (minecraft.player == null || remaining <= 0) cue = null;
 		boolean pressed = false;
 		while (work.consumeClick()) pressed = true;

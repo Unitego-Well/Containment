@@ -18,6 +18,8 @@ public final class Containment {
 	public Containment(IEventBus bus) {
 		if (STANDALONE) {
 			bus.addListener(WorkCue::register);
+			bus.addListener(ConductorPanel::register);
+			NeoForge.EVENT_BUS.addListener(ConductorPanel::click);
 			Employees.init(bus);
 			ConductorOrders.init(bus);
 			FacilityBlocks.init(bus);

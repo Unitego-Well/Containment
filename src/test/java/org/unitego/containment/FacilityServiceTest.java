@@ -25,6 +25,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -36,8 +37,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
@@ -46,6 +48,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
@@ -55,6 +58,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -266,6 +270,42 @@ class FacilityServiceTest {
 			click(begin);
 			click(choice(terminal, 0));
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		@Test
+		void conductorClickRechecksDutyAndConsumesTheServerTicketOnce() {
+			var employee = mock(Employee.class);
+			var id = UUID.randomUUID();
+			when(employee.level()).thenReturn(level);
+			when(employee.getUUID()).thenReturn(id);
+			when(employee.isAlive()).thenReturn(true);
+			when(employee.supervisedBy(worker)).thenReturn(true);
+			when(employee.getName()).thenReturn(StationDialogs.text("join"));
+			when(employee.getBoundingBox()).thenReturn(new AABB(INSIDE));
+			when(level.getEntity(id)).thenReturn(employee);
+			when(player.getEyePosition()).thenReturn(OUTSIDE.getCenter());
+			when(player.getBoundingBox()).thenReturn(new AABB(OUTSIDE));
+			when(player.hasLineOfSight(employee)).thenReturn(true);
+			when(player.pick(32, 1, false)).thenReturn(BlockHitResult.miss(INSIDE.south(5).getCenter(), Direction.NORTH, INSIDE));
+			when(level.getEntitiesOfClass(eq(Mob.class), any(), any())).thenReturn(List.of(employee)).thenReturn(List.of())
+					.thenReturn(List.of(employee)).thenReturn(List.of());
+			var data = mock(ConductorData.class);
+			when(data.join(eq(employee), anyString())).thenReturn(true);
+			try (var resolver = mockStatic(ConductorData.class)) {
+				resolver.when(() -> ConductorData.get(server)).thenReturn(data);
+				var controller = WorkPrograms.current(server).conductor;
+				controller.open(player);
+				var stale = ((CustomAll) panel.actions().getFirst().action().orElseThrow()).additions().orElseThrow();
+				when(employee.onDuty()).thenReturn(true);
+				assertFalse(controller.submit(player, stale));
+				when(employee.onDuty()).thenReturn(false);
+				assertFalse(controller.submit(player, stale));
+				controller.open(player);
+				var ticket = ((CustomAll) panel.actions().getFirst().action().orElseThrow()).additions().orElseThrow();
+				assertTrue(controller.submit(player, ticket));
+				assertFalse(controller.submit(player, ticket));
+				verify(data).join(employee, "supervisor/" + worker);
+			}
 		}
 
 		@Test
@@ -564,6 +604,35 @@ class FacilityServiceTest {
 			used.ensureFacility(player, service);
 			bind(used);
 			assertNotEquals(core.facility(), used.facility());
+		}
+	}
+
+	@Test
+	void onlyTheSupervisorCanCommandIdleEmployeesInRange() {
+		var employee = mock(Employee.class);
+		when(employee.level()).thenReturn(level);
+		when(employee.isAlive()).thenReturn(true);
+		assertFalse(ConductorPanel.permitted(player, employee));
+		when(employee.supervisedBy(worker)).thenReturn(true);
+		assertTrue(ConductorPanel.permitted(player, employee));
+		when(employee.onDuty()).thenReturn(true);
+		assertFalse(ConductorPanel.permitted(player, employee));
+		when(employee.onDuty()).thenReturn(false);
+		when(player.distanceToSqr(employee)).thenReturn(65D * 65);
+		assertFalse(ConductorPanel.permitted(player, employee));
+	}
+
+	@Test
+	void everyFormationHasDistinctGroundSlotsAroundTheAnchor() {
+		var origin = new BlockPos(8, 73, 8);
+		for (int size = 1; size <= 32; size++) {
+			var slots = new HashSet<Vec3>();
+			for (int index = 0; index < size; index++) {
+				var slot = ConductorPanel.slot(origin, index, size);
+				assertEquals(73, slot.y);
+				assertTrue(slot.distanceToSqr(origin.getCenter()) < 64);
+				assertTrue(slots.add(slot));
+			}
 		}
 	}
 

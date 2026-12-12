@@ -139,7 +139,10 @@ final class StandaloneFacilities implements FacilityService {
 	static void tick(ServerTickEvent.Post event) {
 		var server = event.getServer();
 		var programs = WorkPrograms.current(server);
-		if (server.getTickCount() % 200 == 0) programs.dialogs.expire(server.getTickCount());
+		if (server.getTickCount() % 200 == 0) {
+			programs.dialogs.expire(server.getTickCount());
+			programs.conductor.expire(server.getTickCount());
+		}
 		var queue = programs.queue;
 		if (queue.empty()) return;
 		var ledger = FacilityLedger.get(server);

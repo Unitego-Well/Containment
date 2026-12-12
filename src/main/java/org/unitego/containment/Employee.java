@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.storage.ValueInput;
@@ -33,6 +34,12 @@ public final class Employee extends PathfinderMob {
 	}
 
 	public boolean onDuty() { return gate != null; }
+	boolean supervisedBy(UUID owner) { return owner.equals(supervisor); }
+
+	@Override
+	protected void registerGoals() {
+		goalSelector.addGoal(1, new MeleeAttackGoal(this, 1, true));
+	}
 
 	boolean available(ServerPlayer actor, BlockPos station, UUID account) {
 		return isAlive() && !isNoAi() && !onDuty() && !ConductorOrders.assigned(this)

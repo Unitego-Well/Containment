@@ -32,7 +32,7 @@ public final class ConductorOrders {
 
 	public static boolean assigned(Mob mob) { return mob.hasData(UNIT); }
 
-	static boolean controllable(Mob mob) {
+	public static boolean controllable(Mob mob) {
 		return mob.isAlive() && !mob.isNoAi() && !(mob instanceof Employee employee && employee.onDuty())
 				&& (!(mob instanceof ICombatant combatant) || combatant.acceptsConductorControl());
 	}
@@ -42,7 +42,10 @@ public final class ConductorOrders {
 		if (!Double.isFinite(order.x()) || !Double.isFinite(order.y()) || !Double.isFinite(order.z())
 				|| !Double.isFinite(order.movementSpeed())) return false;
 		switch (order.order()) {
-			case NONE -> mob.getNavigation().stop();
+			case NONE -> {
+				mob.setTarget(null);
+				mob.getNavigation().stop();
+			}
 			case MOVE, RETURN -> mob.setTarget(null);
 			case ATTACK -> {
 				if (order.target().isEmpty()) return false;
@@ -81,6 +84,18 @@ public final class ConductorOrders {
 		if (!(event.getEntity() instanceof Mob mob) || !(mob.level() instanceof ServerLevel level)
 				|| !mob.hasData(UNIT) || !controllable(mob)) return;
 		var state = mob.getData(UNIT);
+		if (state.order == ConductorData.OrderType.ATTACK && mob.tickCount % 10 == 0) {
+			var data = ConductorData.get(level.getServer());
+			if (state.target != null && level.getEntity(state.target) instanceof LivingEntity target && data.canTarget(mob.getUUID(), target)) {
+				if (mob.getTarget() != target) mob.setTarget(target);
+			} else {
+				mob.setTarget(null);
+				mob.getNavigation().stop();
+				state.command(ConductorData.OrderType.NONE, null, mob.position());
+				data.commit(mob);
+			}
+			return;
+		}
 		if (state.order != ConductorData.OrderType.MOVE && state.order != ConductorData.OrderType.RETURN) return;
 		var position = state.destination;
 		boolean arrived = mob.position().distanceToSqr(position) <= 0.35 * 0.35;
