@@ -16,11 +16,15 @@ val seedVersion = providers.gradleProperty("seedVersion").orNull
 val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
 val headlessGame = providers.gradleProperty("headlessGame").orNull.toBoolean()
 val smokePhoton = providers.gradleProperty("smokePhoton").orNull.toBoolean()
+val peerDirectory = providers.gradleProperty("serverSmokeBatch").orNull?.let { batch ->
+    require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame && !smokePhoton)
+    layout.buildDirectory.dir("server-smoke/$batch").get().asFile
+}
 val smokeDirectory = providers.gradleProperty("clientSmokeBatch").orNull?.let { batch ->
-    require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame)
+    require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame && peerDirectory == null)
     layout.buildDirectory.dir("client-smoke/$batch/game").get().asFile
 }
-val smokeSources = smokeDirectory?.let {
+val smokeSources = (smokeDirectory ?: peerDirectory)?.let {
     sourceSets.create("clientSmoke") {
         compileClasspath += sourceSets.main.get().output + sourceSets.main.get().compileClasspath
         runtimeClasspath += sourceSets.main.get().runtimeClasspath
@@ -96,6 +100,28 @@ neoForge {
         loadedMods.set(setOf(mods.named(modId).get()))
     }
     runs {
+        if (peerDirectory != null && smokeSources != null) {
+            val port = providers.gradleProperty("serverSmokePort").get().toInt()
+            require(port in 1024..65535)
+            for (role in listOf("Host", "PeerOne", "PeerTwo")) register("smoke$role") {
+                val directory = peerDirectory.resolve(role)
+                if (role == "Host") {
+                    server()
+                    programArgument("--nogui")
+                } else {
+                    client()
+                    programArguments.addAll("--width", "640", "--height", "480", "--username", role,
+                        "--quickPlayMultiplayer", "127.0.0.1:$port")
+                }
+                gameDirectory = directory
+                sourceSet.set(smokeSources)
+                loadedMods.set(listOf(neoForge.mods[modId], neoForge.mods["containment_smoke"]))
+                systemProperty("containment.smokeDir", directory.absolutePath)
+                systemProperty("containment.peerRole", role)
+                systemProperty("containment.peerPort", port.toString())
+                systemProperty("containment.peerFull", testMods.isNotEmpty().toString())
+            }
+        }
         if (smokeSources != null && smokeDirectory != null) register("smokeClient") {
             client()
             sourceSet.set(smokeSources)
@@ -117,6 +143,26 @@ neoForge {
             loadedMods.set(listOf(neoForge.mods[modId]))
             gameDirectory = file("run/server")
             programArgument("--nogui")
+        }
+    }
+}
+
+if (peerDirectory != null) {
+    tasks.register("preparePeerSmoke") {
+        val roles = listOf("Host", "PeerOne", "PeerTwo")
+        roles.forEach { dependsOn("createSmoke${it}LaunchScript") }
+        doLast {
+            for (role in roles) {
+                val run = tasks.named<JavaExec>("runSmoke$role").get()
+                val arguments = run.jvmArgumentProviders.flatMap { it.asArguments() }
+                val directory = peerDirectory.resolve(role)
+                check(directory.listFiles().orEmpty().isEmpty()) { "Use a fresh serverSmokeBatch" }
+                directory.mkdirs()
+                directory.resolve("modules.txt").writeText(arguments.single())
+                for (file in listOf("RunVmArgs", "RunClasspath", "RunProgramArgs")) {
+                    layout.buildDirectory.file("moddev/smoke$role$file.txt").get().asFile.copyTo(directory.resolve("$file.txt"))
+                }
+            }
         }
     }
 }

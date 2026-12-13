@@ -52,6 +52,8 @@ import org.unitego.seedoflight.api.volume.SdfPlacement;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 import org.unitego.smoke.mixin.ConductorAccess;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,6 +71,7 @@ public final class ClientSmoke {
 	private static final Identifier GUARD = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
 	private static final Identifier MIMICRY = Identifier.parse("lobecorp:mimicry_weapon");
 	private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
+	private final String peer = System.getProperty("containment.peerRole");
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
 	private CompletableFuture<Integer> sweeper;
@@ -168,6 +171,10 @@ public final class ClientSmoke {
 			throw new IllegalStateException("Client smoke guard failed at " + phase + " screen=" + game.screen);
 		}
 		if (game.getOverlay() != null) return;
+		if (peer != null) {
+			tickPeer(game);
+			return;
+		}
 		switch (phase) {
 			case TITLE -> {
 				if (!game.isGameLoadFinished() || !(game.screen instanceof TitleScreen)) return;
@@ -442,6 +449,42 @@ public final class ClientSmoke {
 			}
 			case DONE -> {}
 		}
+	}
+
+	private void tickPeer(Minecraft game) {
+		if (phase == Phase.SAVE) {
+			if (game.level != null || game.getConnection() != null) return;
+			phase = Phase.DONE;
+			LOGGER.info("PEERS {} disconnected hidden=true grabbed=false", peer);
+			game.stop();
+			return;
+		}
+		if (game.player == null || game.level == null || game.getConnection() == null) return;
+		if (phase == Phase.TITLE) {
+			if (game.screen != null || game.level.players().size() < 2) return;
+			if (!game.gameDirectory.toPath().toAbsolutePath().normalize().equals(Path.of(System.getProperty("containment.smokeDir")))
+					|| game.getSingleplayerServer() != null || ModList.get().isLoaded("lobecorp")
+					|| !peer.equals(game.player.getGameProfile().name())
+					|| !(game.getConnection().getConnection().getRemoteAddress() instanceof InetSocketAddress address)
+					|| !address.getAddress().isLoopbackAddress() || address.getPort() != Integer.getInteger("containment.peerPort")) {
+				throw new IllegalStateException("Wrong peer identity");
+			}
+			openCamera();
+			return;
+		}
+		if (!(game.screen instanceof ConductorScreen screen) || !screen.active()) return;
+		var response = (ConductorAccess) game.screen;
+		if (response.smoke$members().isEmpty()) return;
+		var expected = UUID.nameUUIDFromBytes(("employee/" + game.player.getUUID()).getBytes(StandardCharsets.UTF_8));
+		if (!response.smoke$members().equals(List.of(expected)) || response.smoke$token().equals(new UUID(0, 0))) {
+			throw new IllegalStateException("Unexpected supervisor roster");
+		}
+		if (++frames < 60) return;
+		LOGGER.info("PEERS {} exclusive roster verified", peer);
+		screen.onClose();
+		phase = Phase.SAVE;
+		game.level.disconnect(Component.literal("Peer test complete"));
+		game.disconnect(new TitleScreen(), false);
 	}
 
 	private void openCamera() {
