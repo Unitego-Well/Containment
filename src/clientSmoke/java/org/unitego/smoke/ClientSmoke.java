@@ -50,6 +50,7 @@ public final class ClientSmoke {
 	private CompletableFuture<Integer> sweeper;
 	private CompletableFuture<Boolean> applied;
 	private CompletableFuture<Boolean> backHit;
+	private boolean motionReceived;
 	private int frames;
 	private int cuts;
 
@@ -142,7 +143,10 @@ public final class ClientSmoke {
 			}
 			case BACK -> {
 				if (++frames == 5) KeyMapping.click(game.options.keyAttack.getDefaultKey());
-				if (frames < 35) return;
+				var active = CurioProbe.animating(Objects.requireNonNull(game.player));
+				motionReceived |= active;
+				if (frames > 120) throw new IllegalStateException("Back motion missing or not cleared");
+				if (!motionReceived || active) return;
 				if (backHit == null) {
 					var server = Objects.requireNonNull(game.getSingleplayerServer());
 					int target = sweeper.join();
@@ -151,7 +155,7 @@ public final class ClientSmoke {
 				}
 				if (!backHit.isDone()) return;
 				if (!backHit.join()) throw new IllegalStateException("Back companion did not resolve contact");
-				LOGGER.info("SMOKE charm 21/24/21 and back contact verified");
+				LOGGER.info("SMOKE charm 21/24/21 and back contact verified, motion synced and cleared");
 				openCamera();
 			}
 			case CAMERA -> {

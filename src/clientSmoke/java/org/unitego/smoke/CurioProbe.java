@@ -5,8 +5,11 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.seedoflight.api.combat.EquipmentDamageEvent;
 import top.theillusivec4.curios.api.CuriosApi;
+
+import java.util.List;
 
 final class CurioProbe {
 	private static final Identifier CHARM = Identifier.parse("lobecorp:magic_bullet_curios");
@@ -31,5 +34,10 @@ final class CurioProbe {
 
 	static boolean equipped(Player player) {
 		return CuriosApi.getCuriosInventory(player).orElseThrow().isEquipped(BuiltInRegistries.ITEM.getOptional(BACK).orElseThrow());
+	}
+
+	static boolean animating(Player player) {
+		var type = NeoForgeRegistries.ATTACHMENT_TYPES.getOptional(Identifier.parse("ego_curios:back_motions")).orElseThrow();
+		return player.getExistingDataOrNull(type) instanceof List<?> motions && motions.size() == 1;
 	}
 }
