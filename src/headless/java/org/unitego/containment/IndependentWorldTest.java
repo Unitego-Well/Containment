@@ -19,6 +19,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -41,6 +42,8 @@ import org.unitego.lobecorp.integration.HeadlessTestServer;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
+import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.containment.FacilityService;
@@ -77,6 +80,7 @@ class IndependentWorldTest {
 			checkGifts(server);
 			var level = server.overworld();
 			server.loadTickingChunk(CORE);
+			checkShieldPools(level);
 			var cow = prepareSubject(level);
 			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
 			subject = cow.getUUID();
@@ -132,7 +136,11 @@ class IndependentWorldTest {
 			assertEquals(0.5D, restored.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
 			assertEquals(new CombatAttachments.Balances(7, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
-			assertTrue(restored.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
+			var state = restored.getData(CombatAttachments.BREAK);
+			assertFalse(state.getBooleanOr("panic_broken", true));
+			assertTrue(state.getBooleanOr("soul_broken", false));
+			assertEquals("example:custom", state.getStringOr("panic_type", ""));
+			assertEquals(6F, CombatShields.remaining(restored, Channel.PHYSICS));
 			var snapshot = assertInstanceOf(Remains.class, server.overworld().getEntity(remains));
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
@@ -314,6 +322,32 @@ class IndependentWorldTest {
 		queen.discard();
 	}
 
+	private static void checkShieldPools(ServerLevel level) {
+		var subject = assertInstanceOf(Mob.class, EntityType.COW.create(level, EntitySpawnReason.COMMAND));
+		subject.getAttribute(CombatAttributes.MAX_RATIONALITY).setBaseValue(20);
+		subject.getAttribute(CombatAttributes.MAX_SOUL).setBaseValue(20);
+		subject.getAttribute(CombatAttributes.SOUL).setBaseValue(1);
+		subject.getAttribute(CombatAttributes.SPIRIT).setBaseValue(1);
+		subject.getAttribute(CombatAttributes.PHYSICAL).setBaseValue(1);
+		assertTrue(subject.addEffect(new MobEffectInstance(CombatShields.effect(Channel.PHYSICS), 80)));
+		assertEquals(0, CombatResources.resolve(subject, Map.of(Channel.PHYSICS, 4F)));
+		assertEquals(6, CombatShields.remaining(subject, Channel.PHYSICS));
+		assertEquals(3, CombatResources.resolve(subject, Map.of(Channel.PHYSICS, 9F)));
+		assertFalse(subject.hasEffect(CombatShields.effect(Channel.PHYSICS)));
+		assertTrue(subject.addEffect(new MobEffectInstance(CombatShields.effect(Channel.EROSION), 80)));
+		assertTrue(subject.addEffect(new MobEffectInstance(CombatShields.effect(Channel.SPIRIT), 80, 1)));
+		assertFalse(subject.hasEffect(CombatShields.effect(Channel.EROSION)));
+		assertEquals(0, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 60F)));
+		assertEquals(-20, subject.getPersistentData().getFloatOr("containment:rationality", 0));
+		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
+		CombatResources.restore(subject, Resource.SPIRIT, 20);
+		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", true));
+		assertEquals(subject.getMaxHealth() / 4, CombatResources.resolve(subject, Map.of(Channel.THE_SOUL, 25F)));
+		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", false));
+		CombatResources.restore(subject, Resource.SOUL, 20);
+		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", true));
+	}
+
 	private static Mob prepareSubject(ServerLevel level) {
 		var subject = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
 		assertNotNull(subject);
@@ -325,8 +359,13 @@ class IndependentWorldTest {
 		subject.setData(CombatAttachments.RESOURCES, new CombatAttachments.Balances(5, 4, 10, 10));
 		subject.setData(CombatAttachments.RECOVERY, 900L);
 		subject.getData(CombatAttachments.BREAK).putBoolean("panic_broken", true);
+		subject.getData(CombatAttachments.BREAK).putBoolean("soul_broken", true);
+		subject.getData(CombatAttachments.BREAK).putString("panic_type", "example:custom");
 		assertTrue(level.addFreshEntity(subject));
+		assertTrue(subject.addEffect(new MobEffectInstance(CombatShields.effect(Channel.PHYSICS), 1200)));
+		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.PHYSICS, 4F)));
 		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 3F)));
+		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", true));
 		return subject;
 	}
 
