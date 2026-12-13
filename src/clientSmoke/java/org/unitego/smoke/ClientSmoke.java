@@ -38,6 +38,8 @@ import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.client.horde.HordeSplitState;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
 import org.unitego.seedoflight.api.horde.HordeWave;
+import org.unitego.seedoflight.api.transform.LcTransform;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 import org.unitego.seedoflight.api.volume.CutEvent;
 import org.unitego.seedoflight.api.volume.SdfPlacement;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
@@ -53,7 +55,8 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
+	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
 	private static final Identifier GUARD = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
@@ -62,6 +65,8 @@ public final class ClientSmoke {
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
 	private CompletableFuture<Integer> sweeper;
+	private CompletableFuture<VirtualSpace.Node> parent;
+	private int trackingStep;
 	private CompletableFuture<Boolean> applied;
 	private CompletableFuture<Boolean> backHit;
 	private boolean motionReceived;
@@ -174,6 +179,14 @@ public final class ClientSmoke {
 				}
 				LOGGER.info("SMOKE Photon playback={} missing resource fallback=true", photon);
 				var supervisor = game.player.getUUID();
+				parent = server.submit(() -> {
+					var player = Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor));
+					var level = player.level();
+					var root = VirtualSpace.of(level).spawn(LcTransform.identity(), 600, VirtualSpace.whilePresent(level, player), node -> true);
+					root.moveTo(player.position());
+					root.attach(LcTransform.identity(), 600, node -> true).track(VIRTUAL, 16);
+					return root;
+				});
 				sweeper = server.submit(() -> specimen(Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor)), "sweeper", 0));
 				if (Boolean.getBoolean("containment.smokeContent")) {
 					var id = game.player.getUUID();
@@ -188,7 +201,27 @@ public final class ClientSmoke {
 						return new int[]{specimen(player, "training_rabbits", -1), specimen(player, "the_queen_of_hatred", 1)};
 					});
 				}
-				phase = Phase.CONTENT;
+				phase = Phase.TRACK;
+			}
+			case TRACK -> {
+				if (!parent.isDone() || game.player == null) return;
+				if (++frames > 240) throw new IllegalStateException("Virtual tracking failed at step " + trackingStep);
+				var node = parent.join();
+				boolean visible = VirtualSpace.views(game.player).stream().anyMatch(view -> view.type().equals(VIRTUAL));
+				if (visible != (trackingStep % 2 == 0)) return;
+				var server = Objects.requireNonNull(game.getSingleplayerServer());
+				var position = game.player.position();
+				switch (trackingStep++) {
+					case 0 -> server.execute(() -> node.moveTo(position.add(32, 0, 0)));
+					case 1 -> server.execute(() -> node.moveTo(position));
+					case 2 -> server.execute(node::close);
+					default -> {
+						LOGGER.info("SMOKE virtual child tracked, left range, re-entered and closed with parent");
+						parent = null;
+						frames = 0;
+						phase = Phase.CONTENT;
+					}
+				}
 			}
 			case CONTENT -> {
 				if (!sweeper.isDone() || game.level == null || !(game.level.getEntity(sweeper.join()) instanceof Mob participant)) return;
