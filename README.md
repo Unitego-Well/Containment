@@ -10,6 +10,8 @@ Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.
 
 联调仓的 `-Suite Clients` 还会运行五模组组合。在新玩家的真实 Curios 槽位依次验证魔弹未佩戴、佩戴、卸下的同刻数值，随后穿戴理解背饰、触发接触、进入俯视、单选女皇施放加护，再验证切割体提交一次。Curios 只在该夹具的编译类路径上显式声明，正式收容不依赖饰品或 Curios。
 
+`-Suite Photon` 在单独的五模组隐藏客户端中启用 `-PsmokePhoton=true`，依赖联调仓的 `resources/ldlib2/assets/photon/fx/first_effect.fx`。测试资源仅进入 `clientSmoke`，验证光之种的特效启动与缺失回退，不进入正式资源。自定义运行配置与主游戏类路径对齐版本，避免加载间接依赖的旧 fastutil。
+
 ## 玩家操作
 
 `facility_rules/default.json` 可加入 `"incidents":{"bird_research":30,"blessing_limit":12,"swan_cooldown":40,"swan_damage":3,"meltdown_penalty":10}`。同一设施同一维度三鸟出逃，全部镇压后发放终末鸟研究点。黑天鹅之梦只对造成生命损失的直接近战触发精神反击。疫医在完整结算时按工作者 UUID 去重登记祝福，达到上限且白夜提供者可用时转换活体并保留标本身份。融毁超时仅扣本班待结算能源。

@@ -27,7 +27,9 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
+import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.volume.CutEvent;
+import org.unitego.seedoflight.api.volume.SdfPlacement;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 import org.unitego.smoke.mixin.ConductorAccess;
 
@@ -109,6 +111,16 @@ public final class ClientSmoke {
 				var server = game.getSingleplayerServer();
 				if (game.player == null || game.level == null || game.screen != null || server == null) return;
 				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
+				var placement = new SdfPlacement(game.player.position(), SdfPlacement.identity().rotation(), 1);
+				if (WorldEffects.play(Identifier.parse("containment_smoke:missing"), placement, 5)) {
+					throw new IllegalStateException("Missing effect did not fall back");
+				}
+				boolean photon = Boolean.getBoolean("containment.smokePhoton");
+				if (photon != ModList.get().isLoaded("photon") || photon != WorldEffects.play(
+						Identifier.parse("containment_smoke:first_effect"), placement, 5)) {
+					throw new IllegalStateException("Wrong Photon playback result");
+				}
+				LOGGER.info("SMOKE Photon playback={} missing resource fallback=true", photon);
 				var supervisor = game.player.getUUID();
 				sweeper = server.submit(() -> specimen(Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor)), "sweeper", 0));
 				if (Boolean.getBoolean("containment.smokeContent")) {

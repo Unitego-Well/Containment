@@ -15,6 +15,7 @@ val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
 val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
 val headlessGame = providers.gradleProperty("headlessGame").orNull.toBoolean()
+val smokePhoton = providers.gradleProperty("smokePhoton").orNull.toBoolean()
 val smokeDirectory = providers.gradleProperty("clientSmokeBatch").orNull?.let { batch ->
     require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame)
     layout.buildDirectory.dir("client-smoke/$batch/game").get().asFile
@@ -37,6 +38,16 @@ if (headlessGame) {
 repositories {
     mavenLocal()
     mavenCentral()
+    if (smokePhoton) {
+        exclusiveContent {
+            forRepository { maven("https://maven.firstdark.dev/snapshots") }
+            filter {
+                includeGroup("com.lowdragmc.photon")
+                includeGroup("com.lowdragmc.ldlib2")
+                includeGroup("com.lowdragmc.kilagraph")
+            }
+        }
+    }
     if (headlessGame && testMods.any { it.startsWith("maven.modrinth:jade:") }) {
         exclusiveContent {
             forRepository { maven("https://api.modrinth.com/maven") }
@@ -63,6 +74,11 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.25.0")
     testMods.forEach { coordinate -> testRuntimeOnly(coordinate) }
     if (smokeSources != null) {
+        if (smokePhoton) {
+            add(smokeSources.runtimeOnlyConfigurationName, "com.lowdragmc.ldlib2:ldlib2-neoforge-26.1:26.1.2.49")
+            add(smokeSources.runtimeOnlyConfigurationName, "com.lowdragmc.kilagraph:kilagraph-neoforge-26.1:26.1.0.18")
+            add(smokeSources.runtimeOnlyConfigurationName, "com.lowdragmc.photon:photon-neoforge-26.1:26.1.2.12") { isTransitive = false }
+        }
         add(smokeSources.compileOnlyConfigurationName, "top.theillusivec4.curios:curios-neoforge:15.0.0+26.1.2")
         testMods.forEach { add(smokeSources.runtimeOnlyConfigurationName, it) }
     }
@@ -86,6 +102,7 @@ neoForge {
             loadedMods.set(listOf(neoForge.mods[modId], neoForge.mods["containment_smoke"]))
             gameDirectory = smokeDirectory
             systemProperty("containment.smokeDir", smokeDirectory.absolutePath)
+            systemProperty("containment.smokePhoton", smokePhoton.toString())
             systemProperty("containment.smokeContent", (testMods.any { it.contains(":EGO-Equipment:") } &&
                 testMods.any { it.contains(":EGO-Abnormalities:") }).toString())
             programArguments.addAll("--width", "960", "--height", "540")
@@ -101,6 +118,15 @@ neoForge {
             gameDirectory = file("run/server")
             programArgument("--nogui")
         }
+    }
+}
+
+if (smokePhoton) {
+    val fixture = file("../Lobecorp/resources/ldlib2/assets/photon/fx/first_effect.fx")
+    require(smokeSources != null && fixture.isFile) { "Photon smoke requires a client batch and the sibling test effect" }
+    configurations[smokeSources.runtimeClasspathConfigurationName].shouldResolveConsistentlyWith(configurations.runtimeClasspath.get())
+    tasks.named<ProcessResources>(smokeSources.processResourcesTaskName) {
+        from(fixture) { into("assets/containment_smoke/fx") }
     }
 }
 
