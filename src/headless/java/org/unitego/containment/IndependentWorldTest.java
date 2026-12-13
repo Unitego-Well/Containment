@@ -14,6 +14,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -29,6 +30,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -284,8 +287,36 @@ class IndependentWorldTest {
 		return mobs.getFirst().challenge();
 	}
 
+	private static CompoundTag snapshot(ServerLevel level, Entity entity) {
+		var report = new ProblemReporter.Collector();
+		var output = TagValueOutput.createWithContext(report, level.registryAccess());
+		entity.saveWithoutId(output);
+		assertTrue(report.isEmpty());
+		return output.buildResult();
+	}
+
+	private static Entity restore(ServerLevel level, EntityType<?> type, CompoundTag tag) {
+		var entity = type.create(level, EntitySpawnReason.LOAD);
+		assertNotNull(entity);
+		var report = new ProblemReporter.Collector();
+		entity.load(TagValueInput.create(report, level.registryAccess(), tag));
+		assertTrue(report.isEmpty());
+		return entity;
+	}
+
+	private static void checkLegacyProxy(ServerLevel level) {
+		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse("lobecorp:stand_in_abnormality")).orElseThrow();
+		var original = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
+		var saved = snapshot(level, original);
+		saved.putString("definition", SPECIES.toString());
+		var restored = restore(level, type, saved);
+		assertNotEquals(original.getDisplayName(), restored.getDisplayName());
+		assertEquals(SPECIES.toString(), snapshot(level, restored).getStringOr("definition", ""));
+	}
+
 	private static void checkQueen(HeadlessTestServer server) {
 		var level = server.overworld();
+		checkLegacyProxy(level);
 		var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse("lobecorp:the_queen_of_hatred")).orElseThrow();
 		var queen = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
 		queen.setPos(Vec3.atBottomCenterOf(CORE.north(3)));
@@ -305,6 +336,18 @@ class IndependentWorldTest {
 		assertTrue(queen.getDeltaMovement().y <= 0, "No flight after target removal");
 		queen.setNoGravity(true);
 		var caster = assertInstanceOf(CommandSkills.class, queen);
+		assertTrue(caster.commandSkill(Identifier.parse("lobecorp:the_queen_of_hatred_spin"), queen));
+		server.tick(16);
+		var homing = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse("lobecorp:magic_homing_star")).orElseThrow();
+		var stars = level.getEntities(queen, queen.getBoundingBox().inflate(6), entity -> entity.getType() == homing);
+		assertEquals(8, stars.size());
+		var saved = snapshot(level, stars.getFirst());
+		var copy = snapshot(level, restore(level, homing, saved));
+		assertEquals(saved.get("StarSize"), copy.get("StarSize"));
+		assertEquals(saved.get("StarVariant"), copy.get("StarVariant"));
+		assertEquals(saved.get("StarAge"), copy.get("StarAge"));
+		stars.forEach(Entity::discard);
+		server.tick(25);
 		var guard = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
 		var helix = Identifier.parse("lobecorp:the_queen_of_hatred_helix_beam");
 		assertFalse(caster.commandSkill(helix, queen));

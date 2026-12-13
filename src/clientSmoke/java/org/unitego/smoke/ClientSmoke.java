@@ -39,6 +39,7 @@ import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.client.horde.HordeSplitState;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.horde.HordeWave;
 import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
@@ -57,7 +58,7 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, SAVE, DONE }
 	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
@@ -81,6 +82,7 @@ public final class ClientSmoke {
 	private boolean replaced;
 	private boolean handSubmitted;
 	private boolean vanillaRestored;
+	private boolean starRendered;
 
 	public ClientSmoke() {
 		NeoForge.EVENT_BUS.addListener(this::tick);
@@ -90,6 +92,10 @@ public final class ClientSmoke {
 			else if (handSubmitted) vanillaRestored = true;
 		});
 		NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterOpaqueFeatures event) -> {
+			if (phase == Phase.STARS && !starRendered) {
+				starRendered = event.getLevelRenderState().entityRenderStates.stream()
+						.anyMatch(state -> state.getClass().getSimpleName().equals("MagicStarRenderState"));
+			}
 			if (phase != Phase.CUT) return;
 			var player = Minecraft.getInstance().player;
 			for (var state : event.getLevelRenderState().entityRenderStates) {
@@ -374,6 +380,20 @@ public final class ClientSmoke {
 				if (frames > 100) throw new IllegalStateException("First person submission=" + handSubmitted + " restored=" + vanillaRestored);
 				if (!vanillaRestored) return;
 				LOGGER.info("SMOKE first person animated hand submitted and returned to vanilla");
+				var server = Objects.requireNonNull(game.getSingleplayerServer());
+				int member = entities.join()[1];
+				applied = server.submit(() -> server.overworld().getEntity(member) instanceof Mob queen
+						&& queen instanceof CommandSkills skills
+						&& skills.commandSkill(Identifier.parse("lobecorp:the_queen_of_hatred_spin"), queen));
+				frames = 0;
+				phase = Phase.STARS;
+			}
+			case STARS -> {
+				if (++frames > 100) throw new IllegalStateException("No star render state");
+				if (!applied.isDone()) return;
+				if (!applied.join()) throw new IllegalStateException("Queen rejected spin");
+				if (!starRendered) return;
+				LOGGER.info("SMOKE received magic star render state after queen spin");
 				phase = Phase.SAVE;
 				game.disconnectFromWorld(Component.literal("Smoke test complete"));
 			}
