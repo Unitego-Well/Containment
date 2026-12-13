@@ -15,6 +15,8 @@ val modId = providers.gradleProperty("modId").get()
 val seedVersion = providers.gradleProperty("seedVersion").orNull
 val testMods = providers.gradleProperty("testModCoordinates").orNull?.split(',')?.map(String::trim).orEmpty()
 val headlessGame = providers.gradleProperty("headlessGame").orNull.toBoolean()
+val virtualLoad = providers.gradleProperty("virtualLoad").orNull.toBoolean()
+require(!virtualLoad || headlessGame) { "virtualLoad requires headlessGame" }
 val smokePhoton = providers.gradleProperty("smokePhoton").orNull.toBoolean()
 val peerDirectory = providers.gradleProperty("serverSmokeBatch").orNull?.let { batch ->
     require(batch.matches(Regex("[a-zA-Z0-9_-]+")) && !headlessGame && !smokePhoton)
@@ -211,7 +213,8 @@ tasks.test {
     useJUnitPlatform()
     systemProperty("containment.testMods", testMods.joinToString(","))
     if (headlessGame) {
-        useJUnitPlatform { includeTags("headless-game") }
+        useJUnitPlatform { includeTags(if (virtualLoad) "virtual-load" else "headless-game") }
+        if (virtualLoad) testLogging.showStandardStreams = true
         outputs.upToDateWhen { false }
         providers.gradleProperty("legacyWorldCopy").orNull?.let {
             systemProperty("containment.legacyWorldCopy", file(it).absolutePath)
