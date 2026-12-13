@@ -26,11 +26,14 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
+import org.unitego.containment.ChallengeDisplay;
+import org.unitego.containment.ChallengeWaves;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.client.horde.HordeSplitState;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
+import org.unitego.seedoflight.api.horde.HordeWave;
 import org.unitego.seedoflight.api.volume.CutEvent;
 import org.unitego.seedoflight.api.volume.SdfPlacement;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
@@ -38,6 +41,7 @@ import org.unitego.smoke.mixin.ConductorAccess;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -57,6 +61,8 @@ public final class ClientSmoke {
 	private CompletableFuture<Boolean> applied;
 	private CompletableFuture<Boolean> backHit;
 	private boolean motionReceived;
+	private boolean waveDrawn;
+	private CompletableFuture<Void> reload;
 	private int frames;
 	private int cuts;
 
@@ -158,6 +164,10 @@ public final class ClientSmoke {
 						var player = Objects.requireNonNull(server.getPlayerList().getPlayer(id));
 						player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getOptional(EQUIPMENT).orElseThrow()));
 						if (ModList.get().isLoaded("ego_curios")) CurioProbe.equip(player);
+						var start = player.blockPosition().south(4);
+						long tick = player.level().getGameTime();
+						ChallengeWaves.publish(player, List.of(new HordeWave(UUID.randomUUID(), player.level().dimension().identifier(),
+								start, start.south(5), start.south(5).east(5), 8, tick, tick + 400)));
 						return new int[]{specimen(player, "training_rabbits", -1), specimen(player, "the_queen_of_hatred", 1)};
 					});
 				}
@@ -172,6 +182,24 @@ public final class ClientSmoke {
 					if (!entities.isDone() || game.level == null || game.player == null) return;
 					for (int id : entities.join()) if (!(game.level.getEntity(id) instanceof Mob)) return;
 					if (!EQUIPMENT.equals(BuiltInRegistries.ITEM.getKey(game.player.getMainHandItem().getItem())) || ++frames < 30) return;
+					if (frames > 350) throw new IllegalStateException("No GPU wave or stale challenge snapshot");
+					if (!waveDrawn) {
+						if (ChallengeDisplay.submitted() != 24) return;
+						if (reload == null) {
+							reload = game.reloadResourcePacks();
+							frames = 0;
+							return;
+						}
+						if (!reload.isDone()) return;
+						reload.join();
+						waveDrawn = true;
+						var server = Objects.requireNonNull(game.getSingleplayerServer());
+						var owner = game.player.getUUID();
+						server.execute(() -> ChallengeWaves.publish(Objects.requireNonNull(server.getPlayerList().getPlayer(owner)), List.of()));
+						return;
+					}
+					if (!ChallengeWaves.current(game.player).isEmpty() || ChallengeDisplay.submitted() != 0) return;
+					LOGGER.info("SMOKE synchronized bent route, drew 24 GPU instances across resource reload and released wave");
 					LOGGER.info("SMOKE received both specimens and held item");
 					frames = 0;
 				}

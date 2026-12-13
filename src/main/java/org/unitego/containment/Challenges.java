@@ -15,6 +15,7 @@ import net.minecraft.world.level.saveddata.SavedDataType;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.unitego.seedoflight.api.containment.ChallengeRules;
 import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
+import org.unitego.seedoflight.api.horde.HordeWave;
 
 import java.util.HashMap;
 import java.util.List;
@@ -37,6 +38,11 @@ final class Challenges extends SavedData {
 		}
 
 		int remaining() { return Math.max(0, rules.quota() * rules.multiplier() - spawned); }
+
+		HordeWave wave(UUID id) {
+			return new HordeWave(id, route.start().dimension().identifier(), route.start().pos(), route.via(), route.end(),
+					rules.width(), expires - rules.duration(), expires);
+		}
 	}
 
 	private static final SavedDataType<Challenges> TYPE = new SavedDataType<>(Identifier.parse("containment:challenges"),
@@ -148,5 +154,7 @@ final class Challenges extends SavedData {
 				if (level != null && run.route.available(pos -> available(level, pos))) state.reinforce(level, id, run, now, 0);
 			}
 		}
+		var scenes = state.runs.entrySet().stream().map(entry -> entry.getValue().wave(entry.getKey())).toList();
+		for (var player : server.getPlayerList().getPlayers()) ChallengeWaves.publish(player, scenes);
 	}
 }
