@@ -10,10 +10,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
-import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 final class LegacyFacilities extends SavedData {
@@ -24,11 +26,38 @@ final class LegacyFacilities extends SavedData {
 	private final CompoundTag source;
 	private final Map<UUID, CompoundTag> facilities;
 	private final Map<UUID, CompoundTag> units;
+	private final Map<UUID, Map<UUID, CompoundTag>> specimens = new HashMap<>();
 
 	LegacyFacilities(CompoundTag source) {
 		this.source = source;
-		facilities = source.read("facilities", ENTRIES).orElse(Map.of());
+		facilities = new HashMap<>(source.read("facilities", ENTRIES).orElse(Map.of()));
 		units = source.read("units", ENTRIES).orElse(Map.of());
+		var specimenOwners = new HashMap<UUID, UUID>();
+		var entityOwners = new HashMap<UUID, UUID>();
+		var conflicts = new HashSet<UUID>();
+		facilities.forEach((facility, account) -> {
+			var entries = account.read("specimens", ENTRIES).orElse(Map.of());
+			if (account.contains("specimens") && (account.getCompound("specimens").isEmpty()
+					|| entries.size() != account.getCompoundOrEmpty("specimens").size())) conflicts.add(facility);
+			specimens.put(facility, entries);
+			entries.forEach((id, data) -> {
+				checkOwner(specimenOwners, conflicts, id, facility);
+				if (data.contains("entity")) data.read("entity", UUIDUtil.CODEC).ifPresentOrElse(
+						entity -> checkOwner(entityOwners, conflicts, entity, facility), () -> conflicts.add(facility));
+			});
+		});
+		for (var conflict : conflicts) {
+			facilities.remove(conflict);
+			specimens.remove(conflict);
+		}
+	}
+
+	private static void checkOwner(Map<UUID, UUID> owners, Set<UUID> conflicts, UUID id, UUID facility) {
+		var existing = owners.putIfAbsent(id, facility);
+		if (existing != null) {
+			conflicts.add(existing);
+			conflicts.add(facility);
+		}
 	}
 
 	static LegacyFacilities read(MinecraftServer server) {
@@ -50,7 +79,7 @@ final class LegacyFacilities extends SavedData {
 
 	void importWild(WildClaims ledger) {
 		var slots = wildSlots();
-		facilities.forEach((facility, account) -> account.read("specimens", ENTRIES).orElse(Map.of()).forEach((id, data) -> {
+		specimens.forEach((facility, entries) -> entries.forEach((id, data) -> {
 			var state = data.getStringOr("state", "");
 			boolean shell = "WILD_EGG_SHELL".equals(state);
 			if (!shell && !"WILD_ACTIVE".equals(state)) return;
@@ -73,7 +102,7 @@ final class LegacyFacilities extends SavedData {
 		facilities.forEach((facility, account) -> {
 			var owner = account.read("supervisor", UUIDUtil.CODEC).orElse(null);
 			if (owner == null) return;
-			account.read("specimens", ENTRIES).orElse(Map.of()).forEach((id, data) -> {
+			specimens.get(facility).forEach((id, data) -> {
 				boolean shell = data.getBooleanOr("pending_shell_spawn", false);
 				if (shell == data.getBooleanOr("pending_recovery_drop", false) || data.contains("entity")) return;
 				if (!(shell ? "WILD_EGG_SHELL" : "DORMANT_EGG").equals(data.getStringOr("state", ""))) return;
@@ -133,7 +162,8 @@ final class LegacyFacilities extends SavedData {
 		long version = 0;
 		int counter = -1;
 		if (specimenId != null) {
-			var subject = account.getCompoundOrEmpty("specimens").getCompoundOrEmpty(specimenId.toString());
+			var subject = specimens.get(facility).get(specimenId);
+			if (subject == null) return Optional.empty();
 			var state = subject.getStringOr("state", "");
 			if (subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
 					|| !subject.read("unit_id", UUIDUtil.CODEC).orElse(id).equals(id)) return Optional.empty();

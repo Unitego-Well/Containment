@@ -672,6 +672,11 @@ class FacilityServiceTest {
 			var wrong = GlobalPos.of(Level.NETHER, core.getBlockPos());
 			assertTrue(reader.core(server, account, unit, wrong, specimenId).isEmpty());
 			assertTrue(reader.station(UUID.randomUUID(), unit, position, true).isEmpty());
+			var conflicting = old.copy();
+			var duplicates = conflicting.getCompoundOrEmpty("facilities").getCompoundOrEmpty(account.toString())
+					.getCompoundOrEmpty("specimens");
+			duplicates.put(UUID.randomUUID().toString(), subject.copy());
+			assertTrue(new LegacyFacilities(conflicting).core(server, account, unit, position, specimenId).isEmpty());
 			assertTrue(service.progress(player, account, COW).isEmpty());
 			core.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, coreTag));
 			core.onLoad();

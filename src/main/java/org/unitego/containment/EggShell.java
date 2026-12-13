@@ -55,10 +55,14 @@ final class EggShell extends Entity implements ItemSupplier {
 	private WildClaims.Claim resolve(ServerLevel level) {
 		var server = level.getServer();
 		var current = WildClaims.get(server).find(specimen, server.overworld().getGameTime());
-		if (current == null || !current.shell() || !current.entity().equals(getUUID()) || !current.facility().equals(facility)
-				|| !current.species().equals(species) || current.region().isPresent() != wild || current.expires() != expires
-				|| version != 0 && current.version() != version) return null;
-		return current;
+		return matches(specimen, current) ? current : null;
+	}
+
+	boolean matches(UUID expected, WildClaims.Claim current) {
+		return current != null && expected.equals(specimen) && current.shell() && current.entity().equals(getUUID())
+				&& current.facility().equals(facility) && current.species().equals(species)
+				&& current.region().isPresent() == wild && current.expires() == expires
+				&& (version == 0 || current.version() == version);
 	}
 
 	@Override public ItemStack getItem() { return new ItemStack(FacilityBlocks.EGG.get()); }

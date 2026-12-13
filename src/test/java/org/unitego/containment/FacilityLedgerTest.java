@@ -141,6 +141,34 @@ class FacilityLedgerTest {
 		assertFalse(legacy.isDirty());
 	}
 
+	@Test void conflictingLegacyOwnersAreNotResolvedByMapOrder() {
+		var accounts = new CompoundTag();
+		var source = new CompoundTag();
+		source.put("facilities", accounts);
+		var unique = UUID.randomUUID();
+		for (var id : List.of(unit, unit, unique)) {
+			var account = new CompoundTag();
+			account.store("supervisor", UUIDUtil.CODEC, owner);
+			var record = new CompoundTag();
+			record.putString("state", "DORMANT_EGG");
+			record.putBoolean("pending_recovery_drop", true);
+			record.store("definition", Identifier.CODEC, SPECIES);
+			record.store("last_position", GlobalPos.CODEC, GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO));
+			record.putLong("claim_version", 7);
+			var specimens = new CompoundTag();
+			specimens.put(id.toString(), record);
+			account.put("specimens", specimens);
+			accounts.put(UUID.randomUUID().toString(), account);
+		}
+		var before = source.copy();
+		var legacy = new LegacyFacilities(source);
+		var deliveries = legacy.deliveries(new WildClaims(Map.of()), 10);
+		assertEquals(1, deliveries.size());
+		assertTrue(deliveries.containsKey(unique));
+		assertEquals(before, source);
+		assertFalse(legacy.isDirty());
+	}
+
 	@Test void ordealIsBoundToOneShiftAndRemainsConsumedAcrossRestart() {
 		assertTrue(ledger.begin(owner, facility, 100));
 		long revision = ledger.shiftRevision(facility);

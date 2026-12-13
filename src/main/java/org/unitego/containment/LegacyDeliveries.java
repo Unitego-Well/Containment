@@ -6,6 +6,7 @@ import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -39,9 +40,15 @@ final class LegacyDeliveries extends SavedData {
 			var level = server.getLevel(position.dimension());
 			if (level == null || !level.isLoaded(position.pos())) return false;
 			var center = Vec3.atCenterOf(position.pos());
-			var existing = level.getEntity(id);
+			Entity existing = null;
+			for (var dimension : server.getAllLevels()) {
+				var found = dimension.getEntity(id);
+				if (found == null) continue;
+				if (existing != null) return false;
+				existing = found;
+			}
 			if (shell) {
-				if (existing != null) return existing instanceof EggShell;
+				if (existing != null) return existing instanceof EggShell egg && egg.matches(specimen, claim);
 				var entity = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
 				if (entity == null) return false;
 				entity.setUUID(id);
@@ -56,7 +63,8 @@ final class LegacyDeliveries extends SavedData {
 			}
 			var token = ledger.intake(owner, facility).egg(specimen);
 			if (token == null || token.version() != version || !token.species().equals(species)) return true;
-			if (existing != null) return existing instanceof ItemEntity drop && token.equals(drop.getItem().get(FacilityBlocks.TOKEN.get()));
+			if (existing != null) return existing instanceof ItemEntity drop && drop.getItem().is(FacilityBlocks.EGG.get())
+					&& token.equals(drop.getItem().get(FacilityBlocks.TOKEN.get()));
 			var stack = new ItemStack(FacilityBlocks.EGG.get());
 			stack.set(FacilityBlocks.TOKEN.get(), token);
 			var drop = new ItemEntity(level, center.x, center.y, center.z, stack);
