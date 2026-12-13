@@ -12,8 +12,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.phys.Vec3;
-import org.unitego.lobecorp.world.entity.combat.CombatData;
-import org.unitego.lobecorp.world.entity.combat.ICombatant;
+import org.unitego.seedoflight.api.combat.CombatParticipant;
+import org.unitego.seedoflight.api.combat.CombatRelations;
 
 import java.util.*;
 import java.util.function.Consumer;
@@ -93,12 +93,9 @@ public class ConductorData extends SavedData {
 			return null;
 		}
 
-		CombatData.Faction faction = CombatData.get(server).faction(factionId(name));
 		Set<String> enemies = new HashSet<>();
-		if (faction != null) {
-			for (String enemy : faction.enemies()) {
-				enemies.add(enemy.startsWith(TEAM_FACTION_PREFIX) ? enemy.substring(TEAM_FACTION_PREFIX.length()) : enemy);
-			}
+		for (String enemy : CombatRelations.get(server).enemiesOf(factionId(name))) {
+			enemies.add(enemy.startsWith(TEAM_FACTION_PREFIX) ? enemy.substring(TEAM_FACTION_PREFIX.length()) : enemy);
 		}
 		return new Team(name, Set.copyOf(enemies), settings.forceLoad(), settings.color());
 	}
@@ -143,7 +140,7 @@ public class ConductorData extends SavedData {
 	public void putTeam(String name) {
 		if (!teams.containsKey(name)) {
 			teams.put(name, new TeamSettings(false, defaultColor(name)));
-			CombatData.get(server).putFaction(factionId(name), Set.of());
+			CombatRelations.get(server).putFaction(factionId(name), Set.of());
 		}
 		revision++;
 		setDirty();
@@ -155,7 +152,7 @@ public class ConductorData extends SavedData {
 		for (String enemy : team.enemies()) {
 			enemies.add(factionId(enemy));
 		}
-		CombatData.get(server).putFaction(factionId(team.name()), enemies);
+		CombatRelations.get(server).putFaction(factionId(team.name()), enemies);
 		revision++;
 		setDirty();
 	}
@@ -227,7 +224,7 @@ public class ConductorData extends SavedData {
 			pending.put(uuid.toString(), new Pending(unit, next, false));
 		}
 
-		CombatData.get(server).assign(uuid, factionId(unit.team()), factionId(unit.team()));
+		CombatRelations.get(server).assign(uuid, factionId(unit.team()), factionId(unit.team()));
 		setDirty();
 	}
 
@@ -236,7 +233,7 @@ public class ConductorData extends SavedData {
 			return;
 		}
 		ConductorUnitData state = mob.getData(ConductorOrders.UNIT);
-		CombatData.get(server).assign(mob.getUUID(), factionId(state.team), factionId(state.team));
+		CombatRelations.get(server).assign(mob.getUUID(), factionId(state.team), factionId(state.team));
 		state.revision = ++revision;
 		units.put(mob.getUUID().toString(), state.snapshot(mob));
 		remember(mob);
@@ -267,7 +264,7 @@ public class ConductorData extends SavedData {
 		Mob mob = find(uuid);
 		return !uuid.equals(target.getUUID()) && target.isAlive() && !target.isSpectator() && !allied(uuid, target.getUUID())
 				&& (mob == null || mob.level() == target.level() && mob.canAttack(target) && !mob.isAlliedTo(target)
-				&& !(mob instanceof ICombatant combatant && combatant.isNaturalCombatAlly(target)));
+				&& !(mob instanceof CombatParticipant combatant && combatant.isNaturalCombatAlly(target)));
 	}
 
 	public void attach(Mob mob) {
@@ -323,7 +320,7 @@ public class ConductorData extends SavedData {
 		}
 		loaded.remove(mob.getUUID());
 		if (permanent) {
-			CombatData.get(server).remove(mob.getUUID());
+			CombatRelations.get(server).remove(mob.getUUID());
 			String key = mob.getUUID().toString();
 			units.remove(key);
 			memberInfo.remove(key);
@@ -339,7 +336,7 @@ public class ConductorData extends SavedData {
 	}
 
 	public void remove(UUID uuid) {
-		CombatData.get(server).remove(uuid);
+		CombatRelations.get(server).remove(uuid);
 		Unit previous = units.get(uuid.toString());
 		Mob mob = find(uuid);
 		if (mob != null) {
@@ -359,7 +356,7 @@ public class ConductorData extends SavedData {
 	}
 
 	public boolean allied(UUID first, UUID second) {
-		return CombatData.get(server).allied(first, second);
+		return CombatRelations.get(server).allied(first, second);
 	}
 
 	public enum BehaviorState {
