@@ -7,6 +7,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -17,6 +18,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -69,6 +71,7 @@ class IndependentWorldTest {
 		UUID subject;
 		UUID remains;
 		UUID archive;
+		UUID[] delivered;
 		try (var server = HeadlessTestServer.start(directory)) {
 			var service = verifyProviders(server);
 			checkGifts(server);
@@ -104,6 +107,7 @@ class IndependentWorldTest {
 			FacilityBlocks.BLAST.get().setOpen(player, level, level.getBlockState(GATE), GATE, true);
 			checkGate(level, true);
 			archive = startArchive(server, player, facility);
+			delivered = checkPendingDeliveries(server, profile.id());
 			server.tick(5);
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
@@ -121,6 +125,9 @@ class IndependentWorldTest {
 			assertNotNull(restoredRun);
 			assertEquals(Mode.TRACE, restoredRun.mode());
 			assertEquals(facility, restoredRun.facility());
+			LegacyDeliveries.tick(server);
+			assertNotNull(LegacyFacilities.read(server));
+			for (var identity : delivered) assertNull(server.overworld().getEntity(identity));
 			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
 			assertEquals(0.5D, restored.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
@@ -130,6 +137,52 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static UUID[] checkPendingDeliveries(HeadlessTestServer server, UUID owner) {
+		var level = server.overworld();
+		var position = GlobalPos.of(level.dimension(), CORE.above(2));
+		var facility = UUID.randomUUID();
+		var source = new CompoundTag();
+		var accounts = new CompoundTag();
+		var account = new CompoundTag();
+		account.store("supervisor", UUIDUtil.CODEC, owner);
+		account.putLong("pending_shift_energy", 0);
+		account.putLong("settled_energy", 1);
+		account.put("research", new CompoundTag());
+		var specimens = new CompoundTag();
+		var ids = new UUID[]{UUID.randomUUID(), UUID.randomUUID()};
+		for (var id : ids) {
+			boolean shell = id.equals(ids[0]);
+			var record = new CompoundTag();
+			record.store("definition", Identifier.CODEC, SPECIES);
+			record.store("last_position", GlobalPos.CODEC, position);
+			record.putString("state", shell ? "WILD_EGG_SHELL" : "DORMANT_EGG");
+			record.putBoolean(shell ? "pending_shell_spawn" : "pending_recovery_drop", true);
+			record.putLong("claim_version", 9);
+			specimens.put(id.toString(), record);
+		}
+		account.put("specimens", specimens);
+		accounts.put(facility.toString(), account);
+		source.put("facilities", accounts);
+		level.getDataStorage().set(LegacyFacilities.TYPE, new LegacyFacilities(source));
+		LegacyDeliveries.tick(server);
+		var shellId = new LegacyDeliveries.Pending(facility, owner, SPECIES, position, 9, true).identity(ids[0]);
+		var dropId = new LegacyDeliveries.Pending(facility, owner, SPECIES, position, 9, false).identity(ids[1]);
+		var shell = assertInstanceOf(EggShell.class, level.getEntity(shellId));
+		var drop = assertInstanceOf(ItemEntity.class, level.getEntity(dropId));
+		var token = drop.getItem().get(FacilityBlocks.TOKEN.get());
+		assertNotNull(token);
+		assertEquals(ids[1], token.specimen());
+		assertEquals(9, token.version());
+		var claims = WildClaims.get(server);
+		assertTrue(claims.remove(ids[0], claims.find(ids[0], level.getGameTime())));
+		shell.discard();
+		drop.discard();
+		LegacyDeliveries.tick(server);
+		assertNull(level.getEntity(shellId));
+		assertNull(level.getEntity(dropId));
+		return new UUID[]{shellId, dropId};
 	}
 
 	private static void checkFollowUps(HeadlessTestServer server, ServerPlayer player) {

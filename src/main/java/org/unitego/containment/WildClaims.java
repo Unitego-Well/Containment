@@ -124,13 +124,18 @@ public final class WildClaims extends SavedData {
 		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
 				|| subject.getRemovalReason() != Entity.RemovalReason.KILLED) return;
 		var server = level.getServer();
-		var state = get(server);
+		var state = server.overworld().getDataStorage().get(TYPE);
+		if (state == null) {
+			if (!subject.getPersistentData().contains("containment:issuer") && LegacyFacilities.read(server) == null) return;
+			state = get(server);
+		}
 		var entity = subject.getUUID();
 		var specimen = state.entities.get(entity);
 		var claim = state.claims.get(specimen);
-		var tag = subject.getPersistentData();
+		if (claim == null && !subject.getPersistentData().contains("containment:issuer")) return;
 		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
 		if (claim == null) {
+			var tag = subject.getPersistentData();
 			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
 			if (account == null) return;
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);

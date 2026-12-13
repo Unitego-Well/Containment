@@ -4,6 +4,7 @@ import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -99,6 +100,45 @@ class FacilityLedgerTest {
 		assertTrue(state.insert(unit, newer));
 		assertFalse(state.remove(unit, claim));
 		assertEquals(newer, state.find(unit, 201));
+	}
+
+	@Test void queuedWildShellRequiresTheExactSlotRevisionAndDeadline() {
+		var home = GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO);
+		var source = new CompoundTag();
+		var accounts = new CompoundTag();
+		var previous = new CompoundTag();
+		var specimens = new CompoundTag();
+		var shell = new CompoundTag();
+		shell.putString("state", "WILD_EGG_SHELL");
+		shell.putBoolean("pending_shell_spawn", true);
+		shell.store("definition", Identifier.CODEC, SPECIES);
+		shell.store("last_position", GlobalPos.CODEC, home);
+		shell.putLong("claim_version", 17);
+		shell.putLong("wild_shell_expire_game_time", 1200);
+		specimens.put(unit.toString(), shell);
+		previous.put("specimens", specimens);
+		previous.store("supervisor", UUIDUtil.CODEC, owner);
+		accounts.put(facility.toString(), previous);
+		source.put("facilities", accounts);
+		var slot = new CompoundTag();
+		slot.store("specimen_id", UUIDUtil.CODEC, unit);
+		slot.store("region", WildClaims.Region.CODEC, WildClaims.Region.at(home, SPECIES));
+		slot.putLong("claim_version", 16);
+		slot.putLong("shell_expire_game_time", 1200);
+		var claims = new WildClaims(Map.of());
+		source.store("wild_slots", CompoundTag.CODEC.listOf(), List.of(slot));
+		assertTrue(new LegacyFacilities(source).deliveries(claims, 1).isEmpty());
+		slot.putLong("claim_version", 17);
+		source.store("wild_slots", CompoundTag.CODEC.listOf(), List.of(slot));
+		var before = source.copy();
+		var legacy = new LegacyFacilities(source);
+		assertTrue(legacy.deliveries(claims, 1200).isEmpty());
+		var entry = legacy.deliveries(claims, 1199).get(unit);
+		assertEquals(entry.identity(unit), claims.find(unit, 1199).entity());
+		assertEquals(17, claims.find(unit, 1199).version());
+		assertEquals(entry, legacy.deliveries(claims, 1199).get(unit));
+		assertEquals(before, source);
+		assertFalse(legacy.isDirty());
 	}
 
 	@Test void ordealIsBoundToOneShiftAndRemainsConsumedAcrossRestart() {

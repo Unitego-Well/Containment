@@ -157,6 +157,7 @@ final class StandaloneFacilities implements FacilityService {
 		var server = event.getServer();
 		var programs = WorkPrograms.current(server);
 		ToolPrograms.current(server).tick(server);
+		if (server.getTickCount() % 20 == 0) LegacyDeliveries.tick(server);
 		if (server.getTickCount() % 200 == 0) {
 			programs.dialogs.expire(server.getTickCount());
 			programs.conductor.expire(server.getTickCount());

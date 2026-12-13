@@ -18,7 +18,7 @@ import java.util.UUID;
 
 final class LegacyFacilities extends SavedData {
 	private static final Codec<Map<UUID, CompoundTag>> ENTRIES = Codec.unboundedMap(UUIDUtil.STRING_CODEC, CompoundTag.CODEC);
-	private static final SavedDataType<LegacyFacilities> TYPE = new SavedDataType<>(
+	static final SavedDataType<LegacyFacilities> TYPE = new SavedDataType<>(
 			Identifier.parse("lobecorp:containment_facilities"), () -> new LegacyFacilities(new CompoundTag()),
 			CompoundTag.CODEC.xmap(LegacyFacilities::new, data -> data.source));
 	private final CompoundTag source;
@@ -40,11 +40,16 @@ final class LegacyFacilities extends SavedData {
 		return account != null && FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server));
 	}
 
-	void importWild(WildClaims ledger) {
+	private Map<UUID, CompoundTag> wildSlots() {
 		var slots = new HashMap<UUID, CompoundTag>();
 		for (var slot : source.read("wild_slots", CompoundTag.CODEC.listOf()).orElse(List.of())) {
-			slot.read("specimen_id", UUIDUtil.CODEC).ifPresent(id -> slots.put(id, slot));
+			slot.read("specimen_id", UUIDUtil.CODEC).ifPresent(id -> slots.merge(id, slot, (first, second) -> new CompoundTag()));
 		}
+		return slots;
+	}
+
+	void importWild(WildClaims ledger) {
+		var slots = wildSlots();
 		facilities.forEach((facility, account) -> account.read("specimens", ENTRIES).orElse(Map.of()).forEach((id, data) -> {
 			var state = data.getStringOr("state", "");
 			boolean shell = "WILD_EGG_SHELL".equals(state);
@@ -55,10 +60,45 @@ final class LegacyFacilities extends SavedData {
 			long expires = data.getLongOr("wild_shell_expire_game_time", 0);
 			var region = slot == null ? Optional.<WildClaims.Region>empty() : slot.read("region", WildClaims.Region.CODEC);
 			if (type == null || entity == null || (!shell || expires > 0) && region.isEmpty()) return;
-			if (slot != null && (slot.getLongOr("claim_version", -1) < 0 || slot.getLongOr("shell_expire_game_time", 0) != expires)) return;
+			if (slot != null && (slot.getLongOr("claim_version", -1) < 0 || slot.getLongOr("claim_version", -1) > data.getLongOr("claim_version", -1)
+					|| slot.getLongOr("shell_expire_game_time", 0) != expires)) return;
 			var origin = data.read("unit", GlobalPos.CODEC).flatMap(pos -> data.read("unit_id", UUIDUtil.CODEC).map(unit -> new StationNode.Link(pos, unit)));
 			ledger.insert(id, new WildClaims.Claim(facility, type, entity, data.getLongOr("claim_version", -1), shell, expires, region, origin));
 		}));
+	}
+
+	Map<UUID, LegacyDeliveries.Pending> deliveries(WildClaims claims, long now) {
+		var slots = wildSlots();
+		var result = new HashMap<UUID, LegacyDeliveries.Pending>();
+		facilities.forEach((facility, account) -> {
+			var owner = account.read("supervisor", UUIDUtil.CODEC).orElse(null);
+			if (owner == null) return;
+			account.read("specimens", ENTRIES).orElse(Map.of()).forEach((id, data) -> {
+				boolean shell = data.getBooleanOr("pending_shell_spawn", false);
+				if (shell == data.getBooleanOr("pending_recovery_drop", false) || data.contains("entity")) return;
+				if (!(shell ? "WILD_EGG_SHELL" : "DORMANT_EGG").equals(data.getStringOr("state", ""))) return;
+				var position = data.read("last_position", GlobalPos.CODEC).orElse(null);
+				var type = data.read("definition", Identifier.CODEC).orElse(null);
+				long version = data.getLongOr("claim_version", -1);
+				if (position == null || type == null || version < 0 || version >= Long.MAX_VALUE - 1) return;
+				var pending = new LegacyDeliveries.Pending(facility, owner, type, position, version, shell);
+				if (shell) {
+					long expiry = data.getLongOr("wild_shell_expire_game_time", 0);
+					var slot = slots.get(id);
+					if (expiry < 0 || expiry > 0 && expiry <= now || (slot != null) != (expiry > 0)) return;
+					var region = slot == null ? Optional.<WildClaims.Region>empty() : slot.read("region", WildClaims.Region.CODEC);
+					if (slot != null && (region.isEmpty() || slot.getLongOr("claim_version", -1) != version
+							|| slot.getLongOr("shell_expire_game_time", -1) != expiry)) return;
+					var origin = data.read("unit", GlobalPos.CODEC).flatMap(pos -> data.read("unit_id", UUIDUtil.CODEC)
+							.map(unit -> new StationNode.Link(pos, unit)));
+					var claim = new WildClaims.Claim(facility, type, pending.identity(id), version, true, expiry, region, origin);
+					if (claims.insert(id, claim)) claims.setDirty();
+					else if (!claim.equals(claims.find(id, now))) return;
+				}
+				result.put(id, pending);
+			});
+		});
+		return result;
 	}
 
 	LegacyFixtures fixtures(StationNode.Link link, UUID facility) {

@@ -88,6 +88,7 @@ final class Intake {
 		return egg;
 	}
 	boolean consume(Egg egg) { return eggs.remove(egg.specimen, egg); }
+	Egg egg(UUID specimen) { return eggs.get(specimen); }
 	boolean admit(Egg egg) { return eggs.putIfAbsent(egg.specimen, egg) == null; }
 	void restore(Egg egg) { eggs.putIfAbsent(egg.specimen, egg); }
 	Egg seal(Identifier species, UUID entity, long version, CompoundTag data) {
