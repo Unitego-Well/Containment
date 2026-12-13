@@ -1,5 +1,6 @@
 package org.unitego.smoke;
 
+import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -28,12 +29,15 @@ import org.slf4j.Logger;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.client.WorldEffects;
+import org.unitego.seedoflight.api.client.horde.HordeSplitState;
+import org.unitego.seedoflight.api.client.horde.RegionBox;
 import org.unitego.seedoflight.api.volume.CutEvent;
 import org.unitego.seedoflight.api.volume.SdfPlacement;
 import org.unitego.seedoflight.api.volume.util.SdfQueryUtil;
 import org.unitego.smoke.mixin.ConductorAccess;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -82,6 +86,30 @@ public final class ClientSmoke {
 		return mob.getId();
 	}
 
+	private static void checkSplitTexture(Vec3 origin) {
+		GpuTextureView grown;
+		try (var split = new HordeSplitState()) {
+			var initial = split.view();
+			var regions = new LinkedHashMap<String, RegionBox>();
+			for (int index = 0; index < 12; index++) {
+				regions.put("member/" + index, new RegionBox(origin.x + index * 5, origin.y, origin.z, 1, 2, 1));
+			}
+			split.update(regions, origin, 0);
+			split.update(regions, origin, 20);
+			if (split.count() != 12 || split.circles().getFirst().radius() < 0.49 || !initial.isClosed()
+					|| split.view().isClosed() || split.view().getWidth(0) < split.count() * HordeSplitState.WORDS) {
+				throw new IllegalStateException("Invalid split texture growth");
+			}
+			grown = split.view();
+			regions.clear();
+			split.update(regions, origin, 21);
+			split.update(regions, origin, 61);
+			if (split.count() != 0) throw new IllegalStateException("Split circles did not retire");
+		}
+		if (!grown.isClosed()) throw new IllegalStateException("Split texture leaked");
+		LOGGER.info("SMOKE Horde split texture resized, updated and released");
+	}
+
 	private void tick(ClientTickEvent.Post event) {
 		if (phase == Phase.DONE) return;
 		var game = Minecraft.getInstance();
@@ -111,6 +139,7 @@ public final class ClientSmoke {
 				var server = game.getSingleplayerServer();
 				if (game.player == null || game.level == null || game.screen != null || server == null) return;
 				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
+				checkSplitTexture(game.player.position());
 				var placement = new SdfPlacement(game.player.position(), SdfPlacement.identity().rotation(), 1);
 				if (WorldEffects.play(Identifier.parse("containment_smoke:missing"), placement, 5)) {
 					throw new IllegalStateException("Missing effect did not fall back");
