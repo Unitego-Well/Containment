@@ -2,6 +2,7 @@ package org.unitego.smoke;
 
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -9,6 +10,7 @@ import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -23,6 +25,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -30,6 +33,7 @@ import org.unitego.containment.ChallengeDisplay;
 import org.unitego.containment.ChallengeWaves;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
+import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.client.horde.HordeSplitState;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
@@ -65,9 +69,22 @@ public final class ClientSmoke {
 	private CompletableFuture<Void> reload;
 	private int frames;
 	private int cuts;
+	private boolean poseSeen;
+	private boolean poseCleared;
+	private boolean replaced;
 
 	public ClientSmoke() {
 		NeoForge.EVENT_BUS.addListener(this::tick);
+		NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterOpaqueFeatures event) -> {
+			if (phase != Phase.CUT) return;
+			var player = Minecraft.getInstance().player;
+			for (var state : event.getLevelRenderState().entityRenderStates) {
+				if (!(state instanceof AvatarRenderState avatar) || player == null || avatar.id != player.getId()) continue;
+				var frame = avatar.getRenderData(PlayerPoses.FRAME);
+				if (frame != null && frame.arm() == player.getMainArm() && frame.grip().matrix().isFinite()) poseSeen = true;
+				if (replaced && poseSeen && frame == null) poseCleared = true;
+			}
+		});
 		NeoForge.EVENT_BUS.addListener((CutEvent event) -> {
 			if (phase == Phase.CUT && SdfQueryUtil.contains(event.program(), new Vec3(0, 0, 0.96), 0)) cuts++;
 		});
@@ -288,12 +305,23 @@ public final class ClientSmoke {
 				if (game.player == null || !MIMICRY.equals(BuiltInRegistries.ITEM.getKey(game.player.getMainHandItem().getItem()))) return;
 				game.player.setXRot(-30);
 				if (frames < 8) return;
+				game.options.setCameraType(CameraType.THIRD_PERSON_BACK);
 				KeyMapping.click(game.options.keyAttack.getDefaultKey());
 				frames = 0;
 				phase = Phase.CUT;
 			}
 			case CUT -> {
+				if (cuts == 1 && !replaced) {
+					replaced = true;
+					var server = Objects.requireNonNull(game.getSingleplayerServer());
+					var id = Objects.requireNonNull(game.player).getUUID();
+					server.execute(() -> Objects.requireNonNull(server.getPlayerList().getPlayer(id)).setItemInHand(InteractionHand.MAIN_HAND,
+							new ItemStack(BuiltInRegistries.ITEM.getOptional(MIMICRY).orElseThrow())));
+				}
 				if (++frames < 40) return;
+				game.options.setCameraType(CameraType.FIRST_PERSON);
+				if (!poseSeen || !poseCleared) throw new IllegalStateException("Player pose seen=" + poseSeen + " cleared=" + poseCleared);
+				LOGGER.info("SMOKE held pose matched physical hand and cleared after replacement");
 				if (cuts != 1) throw new IllegalStateException("Expected one cut event but received " + cuts);
 				LOGGER.info("SMOKE received one signed distance cut from the server action");
 				phase = Phase.SAVE;
