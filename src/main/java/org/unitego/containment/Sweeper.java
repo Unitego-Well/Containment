@@ -15,10 +15,8 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
@@ -119,8 +117,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 		var server = level.getServer();
 		var run = Challenges.get(server).run(mob.event);
 		if (run == null || !run.active(FacilityLedger.get(server), server.overworld().getGameTime())) return;
-		int count = run.rules().echoShards();
-		if (count > 0) event.getDrops().add(new ItemEntity(level, mob.getX(), mob.getY(), mob.getZ(), new ItemStack(FacilityBlocks.ECHO.get(), count)));
+		FacilityDrops.add(event, level, run.rules().lootTable(), run.rules().echoShards());
 	}
 
 	@Override protected void addAdditionalSaveData(ValueOutput output) {

@@ -11,7 +11,6 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -199,7 +198,7 @@ final class SpecimenIntake {
 		var subject = event.getEntity();
 		if (!(subject.level() instanceof ServerLevel level) || !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
 		subject.getPersistentData().remove("containment:breached");
-		int count = FacilitySettings.get(level.getServer()).echoShards();
-		if (count > 0) event.getDrops().add(new ItemEntity(level, subject.getX(), subject.getY(), subject.getZ(), new ItemStack(FacilityBlocks.ECHO.get(), count)));
+		var rules = FacilitySettings.get(level.getServer());
+		FacilityDrops.add(event, level, rules.lootTable(), rules.echoShards());
 	}
 }

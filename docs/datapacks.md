@@ -59,6 +59,21 @@
 {"enabled":true,"duration":6000,"width":128,"quota":1,"multiplier":10,"reinforce_ticks":100,"meltdown_threshold":3,"echo_shards":1}
 ```
 
+## 镇压与挑战掉落
+
+在设施规则或任一挑战规则中加入 `"loot_table": "example:entities/bonus"`，用 `data/example/loot_table/entities/bonus.json` 替换额外的回响碎片。设施规则用于镇压突破标本，挑战规则用于有效挑战中的清道夫。以下示例额外掉落一颗紫水晶碎片。
+
+```json
+{
+  "type": "minecraft:entity",
+  "pools": [
+    {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:amethyst_shard"}]}
+  ]
+}
+```
+
+省略 `loot_table` 时仍使用 `echo_shards`。指定的表不存在或抽取结果为空时不补发碎片。原有死亡掉落保持不变。挑战启动时保存表 ID，重载同名表会影响之后的抽取。
+
 ## 工作奖励
 
 `data/example/containment/work_rewards/orchid_bonus.json` 对应规则 ID `example:orchid_bonus`。一个文件一次独立抽取；抽取前剔除未注册物品，剩余条目按权重抽取一个。`work_type` 可省略，`count` 和 `weight` 默认 1。正产量等于阈值时可触发。`chance: 0` 可以禁用同 ID 的 Java 规则或回调。

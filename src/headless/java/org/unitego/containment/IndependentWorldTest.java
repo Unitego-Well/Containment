@@ -7,11 +7,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -27,6 +29,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -36,6 +39,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -59,6 +63,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -85,6 +90,7 @@ class IndependentWorldTest {
 			server.loadTickingChunk(CORE);
 			checkShieldPools(level);
 			var cow = prepareSubject(level);
+			checkDrops(level, cow);
 			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
 			subject = cow.getUUID();
 			var snapshot = Remains.capture(level, cow);
@@ -389,6 +395,24 @@ class IndependentWorldTest {
 		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", false));
 		CombatResources.restore(subject, Resource.SOUL, 20);
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", true));
+	}
+
+	private static void checkDrops(ServerLevel level, Mob subject) {
+		var drops = new ArrayList<ItemEntity>();
+		var event = new LivingDropsEvent(subject, subject.damageSources().generic(), drops, false);
+		FacilityDrops.add(event, level, Optional.empty(), 2);
+		assertEquals(1, drops.size());
+		assertTrue(drops.getFirst().getItem().is(FacilityBlocks.ECHO.get()));
+		assertEquals(2, drops.getFirst().getItem().getCount());
+		drops.clear();
+		var table = ResourceKey.create(Registries.LOOT_TABLE, Identifier.withDefaultNamespace("entities/chicken"));
+		FacilityDrops.add(event, level, Optional.of(table), 2);
+		assertTrue(drops.stream().anyMatch(drop -> drop.getItem().is(Items.CHICKEN)));
+		assertFalse(drops.stream().anyMatch(drop -> drop.getItem().is(FacilityBlocks.ECHO.get())));
+		drops.clear();
+		FacilityDrops.add(event, level, Optional.of(ResourceKey.create(Registries.LOOT_TABLE,
+				Identifier.parse("missing:entities/bonus"))), 2);
+		assertTrue(drops.isEmpty());
 	}
 
 	private static Mob prepareSubject(ServerLevel level) {

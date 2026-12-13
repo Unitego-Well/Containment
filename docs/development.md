@@ -2,7 +2,7 @@
 
 [返回模组首页](../README.md)
 
-Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:0.1.8`，可通过同级源码或 Maven Local 消费。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
+Minecraft 26.1.2，NeoForge 26.1.2.130，JDK 25。唯一项目内依赖为 `org.unitego:SeedOfLight:<seedVersion>`，版本见 [gradle.properties](../gradle.properties)。可通过同级源码或 Maven Local 接入。独立入口为 `./gradlew classes test`、`runClient`、`runServer`。
 
 ## 无头世界
 
