@@ -35,9 +35,13 @@ import org.unitego.containment.ChallengeDisplay;
 import org.unitego.containment.ChallengeWaves;
 import org.unitego.containment.ConductorScreen;
 import org.unitego.containment.conductor.ConductorData;
+import org.unitego.seedoflight.api.client.GeoAssets;
 import org.unitego.seedoflight.api.client.PlayerPoses;
 import org.unitego.seedoflight.api.client.WorldEffects;
+import org.unitego.seedoflight.api.client.horde.HordeBatch;
+import org.unitego.seedoflight.api.client.horde.HordeMeshCache;
 import org.unitego.seedoflight.api.client.horde.HordeSplitState;
+import org.unitego.seedoflight.api.client.horde.HordeVisualDefinition;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.horde.HordeWave;
@@ -58,7 +62,7 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, RETIRE, SAVE, DONE }
 	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
@@ -74,6 +78,8 @@ public final class ClientSmoke {
 	private CompletableFuture<Boolean> backHit;
 	private boolean motionReceived;
 	private boolean waveDrawn;
+	private HordeBatch secondBatch;
+	private HordeVisualDefinition visual;
 	private CompletableFuture<Void> reload;
 	private int frames;
 	private int cuts;
@@ -251,12 +257,22 @@ public final class ClientSmoke {
 					if (!waveDrawn) {
 						if (ChallengeDisplay.submitted() != 24) return;
 						if (reload == null) {
+							var model = Identifier.parse("lobecorp:entity/sweeper_a");
+							visual = new HordeVisualDefinition(model, model, "run", GeoAssets.texture(model));
+							secondBatch = new HordeBatch(visual);
+							if (!secondBatch.prepare()) throw new IllegalStateException("Shared mesh was not ready");
 							reload = game.reloadResourcePacks();
 							frames = 0;
 							return;
 						}
 						if (!reload.isDone()) return;
 						reload.join();
+						var mesh = Objects.requireNonNull(HordeMeshCache.ready(visual));
+						secondBatch.close();
+						if (!secondBatch.prepare()) throw new IllegalStateException("Stale batch evicted reloaded mesh");
+						secondBatch.close();
+						secondBatch = null;
+						if (HordeMeshCache.ready(visual) != mesh) throw new IllegalStateException("Shared mesh evicted too early");
 						waveDrawn = true;
 						var server = Objects.requireNonNull(game.getSingleplayerServer());
 						var owner = game.player.getUUID();
@@ -264,6 +280,8 @@ public final class ClientSmoke {
 						return;
 					}
 					if (!ChallengeWaves.current(game.player).isEmpty() || ChallengeDisplay.submitted() != 0) return;
+					if (HordeMeshCache.ready(visual) != null) throw new IllegalStateException("Mesh retained after final close");
+					LOGGER.info("SMOKE shared mesh survived stale and sibling close, released after final close");
 					LOGGER.info("SMOKE synchronized bent route, drew 24 GPU instances across resource reload and released wave");
 					LOGGER.info("SMOKE received both specimens and held item");
 					frames = 0;
@@ -394,6 +412,25 @@ public final class ClientSmoke {
 				if (!applied.join()) throw new IllegalStateException("Queen rejected spin");
 				if (!starRendered) return;
 				LOGGER.info("SMOKE received magic star render state after queen spin");
+				var server = Objects.requireNonNull(game.getSingleplayerServer());
+				int[] members = entities.join();
+				int participant = sweeper.join();
+				server.execute(() -> {
+					for (int id : members) {
+						var entity = server.overworld().getEntity(id);
+						if (entity != null) entity.discard();
+					}
+					var mob = server.overworld().getEntity(participant);
+					if (mob != null) mob.discard();
+				});
+				frames = 0;
+				phase = Phase.RETIRE;
+			}
+			case RETIRE -> {
+				if (++frames > 100) throw new IllegalStateException("Test entity removal did not synchronize");
+				if (game.level == null || game.level.getEntity(sweeper.join()) != null) return;
+				for (int id : entities.join()) if (game.level.getEntity(id) != null) return;
+				LOGGER.info("SMOKE synchronized removal of animated test entities before disconnect");
 				phase = Phase.SAVE;
 				game.disconnectFromWorld(Component.literal("Smoke test complete"));
 			}
