@@ -22,7 +22,11 @@ public final class EmployeeRenderer extends MobRenderer<Employee, VillagerRender
 		if (!Containment.STANDALONE) return;
 		event.registerEntityRenderer(Employees.TYPE.get(), EmployeeRenderer::new);
 		if (ModList.get().isLoaded("geckolib")) AnimatedSweeperRenderer.register(event);
-		else event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
+		else {
+			event.registerEntityRenderer(Sweeper.TYPE.get(), SweeperRenderer::new);
+			event.registerEntityRenderer(Violet.FRUIT.get(), SweeperRenderer::new);
+			event.registerEntityRenderer(Violet.SHRINE.get(), SweeperRenderer::new);
+		}
 		event.registerEntityRenderer(EggShell.TYPE.get(), context -> new ThrownItemRenderer<>(context, 1.2F, false));
 	}
 

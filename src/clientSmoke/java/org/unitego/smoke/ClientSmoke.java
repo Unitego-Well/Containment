@@ -79,6 +79,7 @@ public final class ClientSmoke {
 	private Phase phase = Phase.TITLE;
 	private CompletableFuture<int[]> entities;
 	private CompletableFuture<Integer> sweeper;
+	private CompletableFuture<int[]> violet;
 	private CompletableFuture<VirtualSpace.Node> parent;
 	private int trackingStep;
 	private CompletableFuture<Boolean> applied;
@@ -234,6 +235,10 @@ public final class ClientSmoke {
 					return root;
 				});
 				sweeper = server.submit(() -> specimen(Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor)), "sweeper", 0));
+				violet = server.submit(() -> {
+					var player = Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor));
+					return new int[]{specimen(player, "fruit_of_understanding", -3), specimen(player, "grant_us_love", 3)};
+				});
 				if (Boolean.getBoolean("containment.smokeContent")) {
 					var id = game.player.getUUID();
 					entities = server.submit(() -> {
@@ -274,6 +279,13 @@ public final class ClientSmoke {
 				var renderer = game.getEntityRenderDispatcher().getRenderer(participant).getClass().getSimpleName();
 				var expected = ModList.get().isLoaded("geckolib") ? "AnimatedSweeperRenderer" : "SweeperRenderer";
 				if (!expected.equals(renderer)) throw new IllegalStateException("Wrong sweeper renderer: " + renderer);
+				if (!violet.isDone()) return;
+				for (int id : violet.join()) {
+					if (!(game.level.getEntity(id) instanceof Mob mob)) return;
+					if (!game.getEntityRenderDispatcher().getRenderer(mob).getClass().getSimpleName().equals(expected)) {
+						throw new IllegalStateException("Wrong violet renderer");
+					}
+				}
 				if (entities != null) {
 					if (!entities.isDone() || game.level == null || game.player == null) return;
 					for (int id : entities.join()) if (!(game.level.getEntity(id) instanceof Mob)) return;
@@ -312,6 +324,7 @@ public final class ClientSmoke {
 					frames = 0;
 				}
 				LOGGER.info("SMOKE sweeper renderer={}", renderer);
+				LOGGER.info("SMOKE both violet entity renderers resolved");
 				if (entities != null && ModList.get().isLoaded("ego_curios")) {
 					if (!CurioProbe.equipped(game.player)) return;
 					game.player.setXRot(-60);

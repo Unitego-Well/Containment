@@ -34,5 +34,30 @@
         "volume": 0.5
       }
     ]
+  },
+  "entity.violet.fruit_of_understanding.dead": {
+    "sounds": [
+      "lobecorp:entity.violet.fruit_of_understanding.dead"
+    ]
+  },
+  "entity.violet.fruit_of_understanding.suicide": {
+    "sounds": [
+      "lobecorp:entity.violet.fruit_of_understanding.suicide"
+    ]
+  },
+  "entity.violet.fruit_of_understanding.walk": {
+    "sounds": [
+      "lobecorp:entity.violet.fruit_of_understanding.walk"
+    ]
+  },
+  "entity.violet.grant_us_love.death": {
+    "sounds": [
+      "lobecorp:entity.violet.grant_us_love.death"
+    ]
+  },
+  "entity.violet.grant_us_love.idle": {
+    "sounds": [
+      "lobecorp:entity.violet.grant_us_love.idle"
+    ]
   }
 }

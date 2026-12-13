@@ -6,8 +6,9 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.MobRenderer;
 import net.minecraft.client.renderer.entity.state.ZombieRenderState;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.PathfinderMob;
 
-final class SweeperRenderer extends MobRenderer<Sweeper, ZombieRenderState, ZombieModel<ZombieRenderState>> {
+final class SweeperRenderer extends MobRenderer<PathfinderMob, ZombieRenderState, ZombieModel<ZombieRenderState>> {
 	private static final Identifier TEXTURE = Identifier.withDefaultNamespace("textures/entity/zombie/zombie.png");
 
 	SweeperRenderer(EntityRendererProvider.Context context) {

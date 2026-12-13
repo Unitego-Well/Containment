@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "lobecorp:item/spawn_egg/fruit_of_understanding_spawn_egg"
+  }
+}

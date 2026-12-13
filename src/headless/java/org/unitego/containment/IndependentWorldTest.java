@@ -30,6 +30,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -59,6 +60,7 @@ import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.WorkCompletedEvent;
 import org.unitego.seedoflight.api.containment.WorkContext;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
+import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -94,6 +96,7 @@ class IndependentWorldTest {
 			assertNotNull(nether);
 			server.loadTickingChunk(nether, CORE);
 			checkWarp(server);
+			checkViolet(server);
 			checkShieldPools(level);
 			var cow = prepareSubject(level);
 			checkDrops(level, cow);
@@ -324,6 +327,57 @@ class IndependentWorldTest {
 		entity.load(TagValueInput.create(report, level.registryAccess(), tag));
 		assertTrue(report.isEmpty());
 		return entity;
+	}
+
+	private static void checkViolet(HeadlessTestServer server) {
+		var level = server.overworld();
+		var fruit = Violet.FRUIT.get().create(level, EntitySpawnReason.COMMAND);
+		var shrine = Violet.SHRINE.get().create(level, EntitySpawnReason.COMMAND);
+		assertNotNull(fruit);
+		assertNotNull(shrine);
+		assertFalse(shrine.acceptsConductorControl());
+		assertTrue(fruit.isNaturalCombatAlly(shrine));
+		assertEquals(350, shrine.getMaxHealth());
+		assertEquals(190, fruit.getMaxHealth());
+		for (var type : List.of(Violet.FRUIT, Violet.SHRINE)) {
+			var egg = BuiltInRegistries.ITEM.getOptional(type.getId().withSuffix("_spawn_egg")).orElseThrow();
+			assertSame(type.get(), SpawnEggItem.getType(new ItemStack(egg)));
+		}
+		var position = Vec3.atBottomCenterOf(CORE.above(6));
+		fruit.setNoGravity(true);
+		fruit.setPos(position);
+		assertTrue(level.addFreshEntity(fruit));
+		var target = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
+		assertNotNull(target);
+		target.setNoAi(true);
+		target.setNoGravity(true);
+		target.setPos(position.add(3, 0, 0));
+		assertTrue(level.addFreshEntity(target));
+		var melee = Identifier.parse("lobecorp:fruit_attack");
+		assertFalse(fruit.commandSkill(melee, shrine));
+		assertFalse(fruit.commandSkill(Identifier.parse("lobecorp:fruit_bullets"), target));
+		assertTrue(fruit.commandSkill(melee, target));
+		assertFalse(fruit.commandSkill(melee, target));
+		server.tick(16);
+		assertTrue(target.getHealth() < target.getMaxHealth());
+		var saved = snapshot(level, fruit);
+		fruit.discard();
+		saved.putInt("AttacksRemaining", 0);
+		var restored = assertInstanceOf(Violet.class, restore(level, Violet.FRUIT.get(), saved));
+		assertTrue(level.addFreshEntity(restored));
+		var burst = Identifier.parse("lobecorp:fruit_self_destruct");
+		assertTrue(restored.commandSkill(burst, restored));
+		assertTrue(restored.hurtServer(level, target.damageSources().mobAttack(target), 40));
+		assertEquals(3, snapshot(level, restored).getIntOr("AttacksRemaining", -1));
+		assertFalse(restored.commandSkill(burst, restored));
+		var space = VirtualSpace.of(level);
+		int initial = space.size();
+		FruitFlight.scatter(level, restored, target);
+		assertTrue(space.size() - initial >= 5 && space.size() - initial <= 7);
+		restored.discard();
+		target.discard();
+		server.tick(1);
+		assertEquals(initial, space.size());
 	}
 
 	private static void checkLegacyProxy(ServerLevel level) {

@@ -25,6 +25,7 @@ public final class Containment {
 			NeoForge.EVENT_BUS.addListener(ConductorPanel::click);
 			Employees.init(bus);
 			Sweeper.init(bus);
+			Violet.init(bus);
 			ChallengeWaves.init(bus);
 			EggShell.init(bus);
 			NeoForge.EVENT_BUS.addListener(WildClaims::removed);
