@@ -5,6 +5,8 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.input.KeyEvent;
@@ -12,6 +14,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
@@ -64,7 +67,8 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, RETIRE, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, RETIRE, CAN, DRINK, SAVE, DONE }
+	private static final Identifier CAN = Identifier.parse("lobecorp:canned_enkephalin");
 	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
@@ -91,11 +95,15 @@ public final class ClientSmoke {
 	private boolean replaced;
 	private boolean handSubmitted;
 	private boolean vanillaRestored;
+	private boolean confirmedTestDimension;
 	private boolean starRendered;
+	private boolean drinking;
+	private boolean canAnimated;
 
 	public ClientSmoke() {
 		NeoForge.EVENT_BUS.addListener(this::tick);
 		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, true, (RenderHandEvent event) -> {
+			if (phase == Phase.DRINK && event.getHand() == InteractionHand.MAIN_HAND && event.isCanceled()) canAnimated = true;
 			if (phase != Phase.HAND || event.getHand() != InteractionHand.MAIN_HAND) return;
 			if (event.isCanceled()) handSubmitted = true;
 			else if (handSubmitted) vanillaRestored = true;
@@ -192,6 +200,16 @@ public final class ClientSmoke {
 				screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0));
 			}
 			case JOIN -> {
+				if (game.screen instanceof ConfirmScreen warning && game.level == null && !confirmedTestDimension
+						&& warning.getTitle().equals(Component.translatable("selectWorld.warning.experimental.title"))) {
+					var confirm = warning.children().stream().filter(Button.class::isInstance).map(Button.class::cast)
+							.filter(button -> CommonComponents.GUI_YES.equals(button.getMessage())).findFirst().orElseThrow();
+					if (!confirm.isActive()) return;
+					confirmedTestDimension = true;
+					LOGGER.info("SMOKE confirmed experimental dimensions for fresh test world");
+					confirm.onPress(new KeyEvent(GLFW.GLFW_KEY_ENTER, 0, 0));
+					return;
+				}
 				var server = game.getSingleplayerServer();
 				if (game.player == null || game.level == null || game.screen != null || server == null) return;
 				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
@@ -370,8 +388,7 @@ public final class ClientSmoke {
 					phase = Phase.EQUIP;
 					return;
 				}
-				phase = Phase.SAVE;
-				game.disconnectFromWorld(Component.literal("Smoke test complete"));
+				prepareCan(game);
 			}
 			case EQUIP -> {
 				if (++frames > 100) throw new IllegalStateException("Test equipment did not synchronize");
@@ -438,6 +455,26 @@ public final class ClientSmoke {
 				if (game.level == null || game.level.getEntity(sweeper.join()) != null) return;
 				for (int id : entities.join()) if (game.level.getEntity(id) != null) return;
 				LOGGER.info("SMOKE synchronized removal of animated test entities before disconnect");
+				prepareCan(game);
+			}
+			case CAN -> {
+				if (++frames > 100) throw new IllegalStateException("Can did not synchronize");
+				if (game.player == null || !CAN.equals(BuiltInRegistries.ITEM.getKey(game.player.getMainHandItem().getItem()))) return;
+				game.options.keyUse.setDown(true);
+				frames = 0;
+				phase = Phase.DRINK;
+			}
+			case DRINK -> {
+				if (++frames > 120 || game.player == null) throw new IllegalStateException("Can use did not complete");
+				if (game.player.isUsingItem()) {
+					if (game.player.getTicksUsingItem() >= 72) drinking = true;
+					if (drinking && game.player.getTicksUsingItem() < 10) game.options.keyUse.setDown(false);
+					return;
+				}
+				if (!drinking) return;
+				game.options.keyUse.setDown(false);
+				if (canAnimated != ModList.get().isLoaded("geckolib")) throw new IllegalStateException("Unexpected can renderer");
+				LOGGER.info("SMOKE can used, animated hand={}", canAnimated);
 				phase = Phase.SAVE;
 				game.disconnectFromWorld(Component.literal("Smoke test complete"));
 			}
@@ -449,6 +486,16 @@ public final class ClientSmoke {
 			}
 			case DONE -> {}
 		}
+	}
+
+	private void prepareCan(Minecraft game) {
+		var server = Objects.requireNonNull(game.getSingleplayerServer());
+		var owner = Objects.requireNonNull(game.player).getUUID();
+		server.execute(() -> Objects.requireNonNull(server.getPlayerList().getPlayer(owner)).setItemInHand(InteractionHand.MAIN_HAND,
+				new ItemStack(BuiltInRegistries.ITEM.getOptional(CAN).orElseThrow())));
+		game.player.setXRot(-70);
+		frames = 0;
+		phase = Phase.CAN;
 	}
 
 	private void tickPeer(Minecraft game) {

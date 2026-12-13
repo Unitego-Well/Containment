@@ -63,6 +63,7 @@ import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -92,6 +93,7 @@ class IndependentWorldTest {
 			var nether = server.getLevel(Level.NETHER);
 			assertNotNull(nether);
 			server.loadTickingChunk(nether, CORE);
+			checkWarp(server);
 			checkShieldPools(level);
 			var cow = prepareSubject(level);
 			checkDrops(level, cow);
@@ -129,6 +131,7 @@ class IndependentWorldTest {
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
 		try (var server = HeadlessTestServer.start(directory)) {
+			assertNotNull(server.getLevel(Backstreets.MIDNIGHT));
 			var service = verifyProviders(server);
 			server.loadTickingChunk(CORE);
 			var core = assertInstanceOf(StationNode.class, server.overworld().getBlockEntity(CORE));
@@ -408,6 +411,40 @@ class IndependentWorldTest {
 		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", false));
 		CombatResources.restore(subject, Resource.SOUL, 20);
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", true));
+	}
+
+	private static void checkWarp(HeadlessTestServer server) {
+		var city = server.getLevel(Backstreets.MIDNIGHT);
+		assertNotNull(city);
+		var actor = server.createPlayer("Traveler");
+		var origin = Vec3.atBottomCenterOf(CORE.above(8));
+		actor.setPos(origin);
+		var item = Backstreets.FIXED.get();
+		var stack = new ItemStack(item);
+		actor.setItemInHand(InteractionHand.MAIN_HAND, stack);
+		assertEquals(InteractionResult.FAIL, item.use(actor.level(), actor, InteractionHand.MAIN_HAND));
+		var fuel = new ItemStack(Backstreets.CAN.get(), 2);
+		actor.getInventory().setItem(2, fuel);
+		assertEquals(84, fuel.getUseDuration(actor));
+		assertEquals(100, stack.getUseDuration(actor));
+		assertEquals(InteractionResult.CONSUME, item.use(actor.level(), actor, InteractionHand.MAIN_HAND));
+		actor.setPos(origin.add(1, 0, 0));
+		item.onUseTick(actor.level(), actor, stack, 90);
+		assertFalse(actor.isUsingItem());
+		assertEquals(2, fuel.getCount());
+		actor.setPos(origin);
+		for (var expected : List.of(city, server.overworld())) {
+			assertEquals(InteractionResult.CONSUME, item.use(actor.level(), actor, InteractionHand.MAIN_HAND));
+			item.finishUsingItem(stack, actor.level(), actor);
+			actor.stopUsingItem();
+			assertSame(expected, actor.level());
+			var data = WarpAnchor.read(stack).orElseThrow();
+			assertFalse(data.editable());
+			assertEquals(expected == city, data.returnPoint().isPresent());
+			assertTrue(data.origin().isEmpty());
+		}
+		assertEquals(origin, actor.position());
+		assertTrue(fuel.isEmpty());
 	}
 
 	private static void checkDrops(ServerLevel level, Mob subject) {

@@ -1,0 +1,38 @@
+{
+  "enkephalin.drink": {
+    "sounds": [
+      {
+        "attenuation_distance": 8,
+        "name": "lobecorp:enkephalin/drink",
+        "pitch": 0.5,
+        "volume": 0.5
+      },
+      {
+        "attenuation_distance": 8,
+        "name": "lobecorp:enkephalin/drink1",
+        "pitch": 0.5,
+        "volume": 0.5
+      }
+    ]
+  },
+  "enkephalin.drink_up": {
+    "sounds": [
+      {
+        "attenuation_distance": 8,
+        "name": "lobecorp:enkephalin/drink_up",
+        "pitch": 0.5,
+        "volume": 0.5
+      }
+    ]
+  },
+  "enkephalin.open": {
+    "sounds": [
+      {
+        "attenuation_distance": 8,
+        "name": "lobecorp:enkephalin/open",
+        "pitch": 0.5,
+        "volume": 0.5
+      }
+    ]
+  }
+}

@@ -17,6 +17,7 @@ public final class Containment {
 
 	public Containment(IEventBus bus) {
 		if (STANDALONE) {
+			Backstreets.init(bus);
 			ToolEffects.init(bus);
 			NeoForge.EVENT_BUS.addListener(ToolEffects::register);
 			bus.addListener(WorkCue::register);

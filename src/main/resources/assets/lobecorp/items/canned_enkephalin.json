@@ -1,0 +1,19 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "cases": [
+      {
+        "model": {
+          "type": "minecraft:model",
+          "model": "lobecorp:item/canned_enkephalin_gui"
+        },
+        "when": "gui"
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "lobecorp:item/canned_enkephalin_3d"
+    },
+    "property": "minecraft:display_context"
+  }
+}
