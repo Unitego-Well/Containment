@@ -22,9 +22,11 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
@@ -55,7 +57,7 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, SAVE, DONE }
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, SAVE, DONE }
 	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Identifier EQUIPMENT = Identifier.parse("lobecorp:magic_bullet_weapon");
@@ -77,9 +79,16 @@ public final class ClientSmoke {
 	private boolean poseSeen;
 	private boolean poseCleared;
 	private boolean replaced;
+	private boolean handSubmitted;
+	private boolean vanillaRestored;
 
 	public ClientSmoke() {
 		NeoForge.EVENT_BUS.addListener(this::tick);
+		NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, true, (RenderHandEvent event) -> {
+			if (phase != Phase.HAND || event.getHand() != InteractionHand.MAIN_HAND) return;
+			if (event.isCanceled()) handSubmitted = true;
+			else if (handSubmitted) vanillaRestored = true;
+		});
 		NeoForge.EVENT_BUS.addListener((RenderLevelStageEvent.AfterOpaqueFeatures event) -> {
 			if (phase != Phase.CUT) return;
 			var player = Minecraft.getInstance().player;
@@ -357,6 +366,14 @@ public final class ClientSmoke {
 				LOGGER.info("SMOKE held pose matched physical hand and cleared after replacement");
 				if (cuts != 1) throw new IllegalStateException("Expected one cut event but received " + cuts);
 				LOGGER.info("SMOKE received one signed distance cut from the server action");
+				phase = Phase.HAND;
+				frames = 0;
+			}
+			case HAND -> {
+				if (++frames == 8) KeyMapping.click(game.options.keyAttack.getDefaultKey());
+				if (frames > 100) throw new IllegalStateException("First person submission=" + handSubmitted + " restored=" + vanillaRestored);
+				if (!vanillaRestored) return;
+				LOGGER.info("SMOKE first person animated hand submitted and returned to vanilla");
 				phase = Phase.SAVE;
 				game.disconnectFromWorld(Component.literal("Smoke test complete"));
 			}
