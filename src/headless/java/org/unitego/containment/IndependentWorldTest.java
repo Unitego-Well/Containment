@@ -404,6 +404,8 @@ class IndependentWorldTest {
 		assertFalse(subject.hasEffect(CombatShields.effect(Channel.EROSION)));
 		assertEquals(0, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 60F)));
 		assertEquals(-20, subject.getPersistentData().getFloatOr("containment:rationality", 0));
+		assertEquals(-20, CombatResources.balance(subject, Resource.SPIRIT));
+		assertEquals(0, CombatResources.fraction(subject, Resource.SPIRIT));
 		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
 		CombatResources.restore(subject, Resource.SPIRIT, 20);
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", true));
