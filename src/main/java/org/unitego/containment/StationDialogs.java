@@ -214,6 +214,14 @@ final class StationDialogs {
 		private void intake(ServerPlayer actor, StationNode core) {
 			var server = actor.level().getServer();
 			var ledger = FacilityLedger.get(server);
+			var visit = ledger.visit(actor.getUUID(), core.facility());
+			if (visit != null) {
+				line(Component.translatable("screen.lobecorp.containment.visit_disguise"));
+				choices.add(new Choice(Component.translatable("screen.lobecorp.containment.visit_approve"), (player, api, node, input) ->
+						report(player, SpecimenIntake.approveVisit(player, node.facility(), visit.id()))));
+				choices.add(new Choice(Component.translatable("screen.lobecorp.containment.visit_reject"), (player, api, node, input) ->
+						report(player, FacilityLedger.get(player.level().getServer()).rejectVisit(player.getUUID(), node.facility(), visit.id()))));
+			}
 			var pool = SpecimenIntake.candidates(server);
 			var rules = FacilitySettings.get(server);
 			ledger.refundMissing(actor.getUUID(), core.facility(), pool);

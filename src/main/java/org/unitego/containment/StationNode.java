@@ -100,7 +100,10 @@ final class StationNode extends BlockEntity {
 		super.onLoad();
 		if (!(level instanceof ServerLevel world)) return;
 		if (legacyFacility != null || legacyBinding != null) importLegacy(world);
-		if (kind() == StationBlock.Kind.CORE && facility != null && owner != null) reconcile(world);
+		if (kind() == StationBlock.Kind.CORE && facility != null && owner != null) {
+			FacilityLedger.get(world.getServer()).rememberCore(owner, facility, link());
+			reconcile(world);
+		}
 	}
 
 	private void importLegacy(ServerLevel world) {
@@ -182,6 +185,10 @@ final class StationNode extends BlockEntity {
 	UUID owner() { return owner; }
 	Claim claim() { return claim; }
 	boolean recovering() { return recovery != null; }
+	boolean vacant() {
+		return claim == null && breached == null && recovery == null && specimenId == null
+				&& version >= 0 && version < Long.MAX_VALUE - 1 && !unit.equals(Link.UNVERIFIED);
+	}
 	int counter() { return counter; }
 	long version() { return version; }
 
@@ -201,6 +208,7 @@ final class StationNode extends BlockEntity {
 	void ensureFacility(ServerPlayer player, FacilityService service) {
 		if (facility == null) {
 			facility = service.create(player);
+			FacilityLedger.get(player.level().getServer()).rememberCore(owner, facility, link());
 			setChanged();
 		}
 	}
@@ -225,6 +233,7 @@ final class StationNode extends BlockEntity {
 		if (kind() == StationBlock.Kind.CORE) {
 			source.ensureFacility(actor, FacilityService.find(actor.level().getServer()).orElseThrow());
 			facility = source.facility;
+			FacilityLedger.get(actor.level().getServer()).rememberCore(owner, facility, link());
 		} else {
 			destination = selected;
 			legacyBinding = null;

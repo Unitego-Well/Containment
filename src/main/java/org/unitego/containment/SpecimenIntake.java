@@ -16,6 +16,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 final class SpecimenIntake {
@@ -94,9 +96,22 @@ final class SpecimenIntake {
 		var pool = candidates(server);
 		if (pool.isEmpty() || choice != null && !pool.contains(choice)) return false;
 		var species = choice == null ? pool.get(actor.getRandom().nextInt(pool.size())) : choice;
+		return deliver(inventory, ledger, payment, species, () -> intake.issue(species, revision));
+	}
+
+	static boolean approveVisit(ServerPlayer actor, UUID account, UUID expected) {
+		var ledger = FacilityLedger.get(actor.level().getServer());
+		var visit = ledger.visit(actor.getUUID(), account);
+		if (visit == null || !visit.id().equals(expected)) return false;
+		var inventory = actor.getInventory();
+		var payment = payment(inventory, Items.AIR, 0);
+		return payment != null && deliver(inventory, ledger, payment, visit.species(), () -> ledger.approveVisit(actor, account, visit));
+	}
+
+	private static boolean deliver(Inventory inventory, FacilityLedger ledger, Payment payment, Identifier species, Supplier<Intake.Egg> issue) {
 		var stack = new ItemStack(FacilityBlocks.EGG.get());
 		stack.set(DataComponents.CUSTOM_NAME, StationDialogs.text("egg", species.toString()));
-		var egg = intake.issue(species, revision);
+		var egg = issue.get();
 		if (egg == null) return false;
 		stack.set(FacilityBlocks.TOKEN.get(), egg);
 		payment.materials.forEach(inventory::removeItem);
@@ -169,6 +184,7 @@ final class SpecimenIntake {
 			var service = FacilityService.find(server).orElseThrow();
 			if (service.program(egg.species()).isEmpty() && service.tool(egg.species()).isEmpty()) return false;
 			if (!occupants(level, room, service).isEmpty()) return false;
+
 			var saved = intake.snapshot(egg);
 			var specimen = restore(level, egg, saved);
 			if (specimen == null) return false;
@@ -189,7 +205,7 @@ final class SpecimenIntake {
 		}
 	}
 
-	private static List<LivingEntity> occupants(ServerLevel level, FacilityRoom room, FacilityService service) {
+	static List<LivingEntity> occupants(ServerLevel level, FacilityRoom room, FacilityService service) {
 		return level.getEntitiesOfClass(LivingEntity.class, room.bounds(), subject -> subject.isAlive()
 				&& room.inside(subject.blockPosition()) && supported(service, subject).isPresent());
 	}
@@ -212,6 +228,7 @@ final class SpecimenIntake {
 		}
 		return SpecimenIdentity.matches(specimen, egg.species()) ? specimen : null;
 	}
+
 
 	static void recover(ServerLevel level, StationNode node, LegacyFacilities.Recovery pending) {
 		if (pending.relocating() && pending.entity().isEmpty()) return;

@@ -305,6 +305,71 @@ class FacilityLedgerTest {
 		assertFalse(legacy.isDirty());
 	}
 
+	@Test void damagedOrStaleVisitsDoNotInvalidateTheAccountOrReissueExistingEggs() {
+		assertTrue(ledger.begin(owner, facility, 10));
+		assertTrue(ledger.convert(owner, facility, 6));
+		var egg = ledger.intake(owner, facility).issue(SPECIES, -1);
+		var link = room(0).core();
+		var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow().asCompound().orElseThrow();
+		var account = saved.getCompoundOrEmpty(facility.toString());
+		var valid = new FacilityVisit(UUID.randomUUID(), facility, 1, link, SPECIES);
+		account.store("visit", FacilityVisit.CODEC, valid);
+		assertEquals(valid, FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow().visit(owner, facility));
+		for (var invalid : List.of(
+				new FacilityVisit(valid.id(), UUID.randomUUID(), 1, link, SPECIES),
+				new FacilityVisit(valid.id(), facility, 2, link, SPECIES),
+				new FacilityVisit(new UUID(0, 0), facility, 1, link, SPECIES),
+				new FacilityVisit(egg.specimen(), facility, 1, link, SPECIES))) {
+			account.store("visit", FacilityVisit.CODEC, invalid);
+			assertNull(FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow().visit(owner, facility));
+		}
+		account.store("visit", FacilityVisit.CODEC, valid);
+		account.getCompoundOrEmpty("visit").putString("definition", "Bad id!");
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertNull(restored.visit(owner, facility));
+		assertEquals(6, restored.progress(owner, facility, SPECIES).orElseThrow().pendingEnergy());
+		assertEquals(egg, restored.intake(owner, facility).egg(egg.specimen()));
+		account.putString("visit", "damaged");
+		assertNull(FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow().visit(owner, facility));
+	}
+
+	@Test void legacyVisitRequiresTheOriginalBindingAndCannotReturnAfterRejection() {
+		var id = UUID.randomUUID();
+		var account = new CompoundTag();
+		account.store("supervisor", UUIDUtil.CODEC, owner);
+		account.putBoolean("shift_active", true);
+		account.putLong("energy_target", 12);
+		account.putLong("pending_shift_energy", 4);
+		account.putLong("settled_energy", 9);
+		account.put("research", new CompoundTag());
+		var visit = new CompoundTag();
+		visit.store("id", UUIDUtil.CODEC, id);
+		visit.store("unit", UUIDUtil.CODEC, unit);
+		visit.store("definition", Identifier.CODEC, SPECIES);
+		var intake = new CompoundTag();
+		intake.put("visit", visit);
+		account.put("intake", intake);
+		var source = new CompoundTag();
+		var units = new CompoundTag();
+		var binding = new CompoundTag();
+		var position = GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO);
+		binding.store("position", GlobalPos.CODEC, position);
+		units.put(unit.toString(), binding);
+		source.put("units", units);
+		binding.store("facility", UUIDUtil.CODEC, UUID.randomUUID());
+		assertTrue(new LegacyFacilities(source).visit(facility, account).isEmpty());
+		binding.store("facility", UUIDUtil.CODEC, facility);
+		var legacy = new LegacyFacilities(source);
+		var imported = new FacilityLedger();
+		var tools = new ToolPrograms(key -> Optional.empty());
+		assertTrue(imported.importAccount(facility, owner, account, tools, legacy));
+		assertEquals(new FacilityVisit(id, facility, 0, new StationNode.Link(position, unit), SPECIES), imported.visit(owner, facility));
+		assertTrue(imported.rejectVisit(owner, facility, id));
+		assertTrue(imported.importAccount(facility, owner, account, tools, legacy));
+		assertNull(imported.visit(owner, facility));
+		assertFalse(legacy.isDirty());
+	}
+
 	@Test void ordealIsBoundToOneShiftAndRemainsConsumedAcrossRestart() {
 		assertTrue(ledger.begin(owner, facility, 100));
 		long revision = ledger.shiftRevision(facility);

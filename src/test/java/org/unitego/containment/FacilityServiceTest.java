@@ -492,6 +492,151 @@ class FacilityServiceTest {
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
 		}
 
+		private FacilityVisit beginVisit() {
+			when(specimen.blockPosition()).thenReturn(OUTSIDE);
+			var begin = choice(console, 0);
+			begin.putString("target", "12");
+			click(begin);
+			var visit = FacilityLedger.get(server).visit(worker, core.facility());
+			assertNotNull(visit);
+			assertEquals(core.link(), visit.core());
+			return visit;
+		}
+
+		private FacilityLedger reloadVisits() {
+			var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, FacilityLedger.get(server)).getOrThrow();
+			var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+			var storage = level.getDataStorage();
+			doReturn(restored).when(storage).computeIfAbsent(any());
+			core.onLoad();
+			return restored;
+		}
+
+		@Test void visitSurvivesReloadAndFullInventoryThenIssuesOneFreeEggWithoutTakingTheExtractionChoice() {
+			var visit = beginVisit();
+			var facility = core.facility();
+			assertFalse(service.beginShift(player, facility, 5));
+			var ledger = reloadVisits();
+			assertEquals(visit, ledger.visit(worker, facility));
+			assertTrue(ledger.extract(worker, facility, List.of(COW), 0));
+			Arrays.setAll(slots, index -> stack(Items.EMERALD, 64));
+			click(choice(console, 2));
+			assertEquals(visit, ledger.visit(worker, facility));
+			assertNull(ledger.intake(worker, facility).egg(visit.id()));
+			slots[7] = ItemStack.EMPTY;
+			var approve = choice(console, 2);
+			click(approve);
+			var egg = slots[7].get(FacilityBlocks.TOKEN.get());
+			assertNotNull(egg);
+			assertEquals(visit.species(), egg.species());
+			assertEquals(1, slots[7].getCount());
+			assertEquals(64, slots[0].getCount());
+			slots[8] = ItemStack.EMPTY;
+			click(approve);
+			var restored = reloadVisits();
+			assertNull(restored.visit(worker, facility));
+			assertFalse(SpecimenIntake.approveVisit(player, facility, visit.id()));
+			assertTrue(slots[8].isEmpty());
+			var intake = restored.intake(worker, facility);
+			assertEquals(List.of(COW), intake.options());
+			assertEquals(egg, intake.egg(visit.id()));
+			assertTrue(intake.consume(egg));
+			assertFalse(intake.consume(egg));
+		}
+
+		@Test void approvalRechecksAnEmptyLoadedSealedRoomEvenWhenTheConsoleUsesAnotherCore() {
+			var other = place(FacilityBlocks.CORE.get(), new BlockPos(7, 1, 0));
+			bind(other);
+			var linker = stack(FacilityBlocks.LINKER.get(), 1);
+			other.link(player, linker);
+			console.link(player, linker);
+			assertSame(other, console.core(player));
+			var visit = beginVisit();
+			var ledger = FacilityLedger.get(server);
+			var facility = core.facility();
+			var stale = choice(console, 2);
+			when(specimen.blockPosition()).thenReturn(INSIDE);
+			click(stale);
+			assertEquals(visit, ledger.visit(worker, facility));
+			when(specimen.blockPosition()).thenReturn(OUTSIDE);
+			door(Direction.SOUTH, true);
+			click(choice(console, 2));
+			door(Direction.SOUTH, false);
+			when(level.isLoaded(core.getBlockPos())).thenReturn(false);
+			click(choice(console, 2));
+			when(level.isLoaded(core.getBlockPos())).thenReturn(true);
+			assertEquals(visit, ledger.visit(worker, facility));
+			var removed = choice(console, 2);
+			core.preRemoveSideEffects(core.getBlockPos(), core.getBlockState());
+			click(removed);
+			assertNull(ledger.visit(worker, facility));
+			assertNull(ledger.intake(worker, facility).egg(visit.id()));
+			assertTrue(slots[0].isEmpty());
+		}
+
+		@Test void occupiedOrOpenRoomsNeverGenerateLateVisits() {
+			choice(console, 0);
+			var facility = core.facility();
+			var ledger = FacilityLedger.get(server);
+			assertTrue(service.beginShift(player, facility, 12));
+			assertNull(ledger.visit(worker, facility));
+			assertTrue(service.terminateShift(player, facility, 0));
+			when(specimen.blockPosition()).thenReturn(OUTSIDE);
+			door(Direction.SOUTH, true);
+			assertTrue(service.beginShift(player, facility, 12));
+			door(Direction.SOUTH, false);
+			choice(console, 0);
+			assertNull(ledger.visit(worker, facility));
+		}
+
+		@Test void visitChecksCapacityAndTheLiveCatalogAgainButRejectionAlwaysRemainsAvailable() {
+			var visit = beginVisit();
+			var facility = core.facility();
+			var ledger = FacilityLedger.get(server);
+			var link = new StationNode.Link(GlobalPos.of(Level.NETHER, BlockPos.ZERO), UUID.randomUUID());
+			var occupied = new RoomOccupancy(link, UUID.randomUUID(), UUID.randomUUID(), 1, false);
+			ledger.occupy(facility, occupied);
+			try (var config = new ServerConfigScope()) {
+				config.setting("facility_capacity", 24).set(1);
+				click(choice(console, 2));
+				assertEquals(visit, ledger.visit(worker, facility));
+			}
+			assertTrue(ledger.releaseRoom(facility, occupied));
+			doReturn(new WorkPrograms()).when(managers).getListener(WorkPrograms.KEY);
+			doReturn(new ToolPrograms(ITEMS)).when(managers).getListener(ToolPrograms.KEY);
+			click(choice(console, 2));
+			assertEquals(visit, ledger.visit(worker, facility));
+			click(choice(console, 3));
+			assertNull(ledger.visit(worker, facility));
+			assertTrue(slots[0].isEmpty());
+		}
+
+		@Test void rejectionSettlementAndEmergencyStopRetireOnlyTheCurrentVisit() {
+			var first = beginVisit();
+			var facility = core.facility();
+			var ledger = FacilityLedger.get(server);
+			assertFalse(ledger.rejectVisit(UUID.randomUUID(), facility, first.id()));
+			assertFalse(ledger.rejectVisit(worker, facility, UUID.randomUUID()));
+			var reject = choice(console, 3);
+			click(reject);
+			click(reject);
+			assertNull(ledger.visit(worker, facility));
+			assertFalse(SpecimenIntake.approveVisit(player, facility, first.id()));
+			assertTrue(service.terminateShift(player, facility, 0));
+			var second = beginVisit();
+			assertFalse(ledger.rejectVisit(worker, facility, first.id()));
+			assertFalse(service.settleShift(player, facility));
+			assertEquals(second, ledger.visit(worker, facility));
+			assertTrue(ledger.convert(worker, facility, 12));
+			assertTrue(service.settleShift(player, facility));
+			assertNull(ledger.visit(worker, facility));
+			var third = beginVisit();
+			assertTrue(service.terminateShift(player, facility, 0));
+			assertNull(reloadVisits().visit(worker, facility));
+			assertFalse(SpecimenIntake.approveVisit(player, facility, third.id()));
+			assertTrue(slots[0].isEmpty());
+		}
+
 		private void loadNonEscapableProgram() {
 			var programs = new WorkPrograms();
 			var data = pack("containment/work_programs", COW, """

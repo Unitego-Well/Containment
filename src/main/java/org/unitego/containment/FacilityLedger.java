@@ -20,6 +20,7 @@ import org.unitego.seedoflight.api.virtue.Virtues;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,7 +63,8 @@ final class FacilityLedger extends SavedData {
 				Codec.BOOL.optionalFieldOf("ordeal_triggered", false).forGetter(account -> account.ordealTriggered),
 				IncidentBook.CODEC.optionalFieldOf("incidents").forGetter(account -> Optional.of(account.incidents)),
 				OCCUPANCY.optionalFieldOf("rooms", Map.of()).forGetter(account -> account.rooms),
-				CoreRecovery.CODEC.optionalFieldOf("core_recovery").forGetter(account -> Optional.of(account.recovery))
+				CoreRecovery.CODEC.optionalFieldOf("core_recovery").forGetter(account -> Optional.of(account.recovery)),
+				FacilityVisit.CODEC.lenientOptionalFieldOf("visit").forGetter(account -> Optional.ofNullable(account.visit))
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -75,6 +77,9 @@ final class FacilityLedger extends SavedData {
 		boolean ordealTriggered;
 		final IncidentBook incidents;
 		final Map<UUID, RoomOccupancy> rooms;
+		// 首次使用的空核心没有占用记录。这里只保留本次加载过的链接，使用前由服务端重新解析。
+		final Set<StationNode.Link> cores = new LinkedHashSet<>();
+		FacilityVisit visit;
 		final CoreRecovery recovery;
 		long nextMeltdown;
 		final Map<UUID, Long> meltdowns;
@@ -82,7 +87,8 @@ final class FacilityLedger extends SavedData {
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
 		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake, long revision, int meltdownLevel, boolean triggered,
-		        Optional<IncidentBook> incidents, Map<UUID, RoomOccupancy> rooms, Optional<CoreRecovery> recovery) {
+		        Optional<IncidentBook> incidents, Map<UUID, RoomOccupancy> rooms, Optional<CoreRecovery> recovery,
+		        Optional<FacilityVisit> visit) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -100,6 +106,7 @@ final class FacilityLedger extends SavedData {
 			this.recovery = recovery.orElseGet(CoreRecovery::new);
 			this.meltdowns = new HashMap<>(meltdowns);
 			this.intake = intake.orElseGet(Intake::new);
+			this.visit = target > 0 ? visit.orElse(null) : null;
 		}
 
 		Research research(Identifier species) { return research.getOrDefault(species, Research.EMPTY); }
@@ -113,7 +120,14 @@ final class FacilityLedger extends SavedData {
 	// Live loans survive replacement of the resource listeners until the next server tick retires them.
 	final Map<UUID, ToolPrograms.Lease> toolLeases = new HashMap<>();
 
-	private FacilityLedger(Map<UUID, Account> accounts) { this.accounts = new HashMap<>(accounts); }
+	private FacilityLedger(Map<UUID, Account> accounts) {
+		this.accounts = new HashMap<>(accounts);
+		accounts.forEach((id, account) -> {
+			var visit = account.visit;
+			if (visit != null && (!visit.matches(id, account.shiftRevision) || account.recovery.closed(visit.core().unit())
+					|| account.intake.egg(visit.id()) != null)) account.visit = null;
+		});
+	}
 	FacilityLedger() { this(Map.of()); }
 
 	static FacilityLedger get(MinecraftServer server) {
@@ -144,16 +158,18 @@ final class FacilityLedger extends SavedData {
 			if (target > 0 && deadline > 0) specimen.read("unit_id", UUIDUtil.CODEC).ifPresent(unit -> deadlines.put(unit, deadline));
 		}
 		var intake = Intake.readLegacy(source);
+		var visit = legacy.visit(id, source).filter(pendingVisit -> intake.egg(pendingVisit.id()) == null);
 		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0),
 				deadlines, Optional.of(intake), 0, Math.max(0, source.getIntOr("meltdown_level", 0)), source.getBooleanOr("ordeal_triggered", false),
-				Optional.of(IncidentBook.legacy(source)), legacy.rooms(id, supervisor), Optional.empty()));
+				Optional.of(IncidentBook.legacy(source)), legacy.rooms(id, supervisor), Optional.empty(), visit));
 		setDirty();
 		return true;
 	}
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false, Optional.empty(), Map.of(), Optional.empty()));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false,
+				Optional.empty(), Map.of(), Optional.empty(), Optional.empty()));
 		setDirty();
 		return id;
 	}
@@ -172,6 +188,34 @@ final class FacilityLedger extends SavedData {
 		return account != null && account.recovery.removed(core);
 	}
 
+	void rememberCore(UUID owner, UUID id, StationNode.Link core) {
+		var account = owned(owner, id);
+		if (account != null && !account.recovery.closed(core.unit())) account.cores.add(core);
+	}
+
+	boolean vacant(UUID id, StationNode.Link core, long version) {
+		var account = accounts.get(id);
+		if (account == null || !account.cores.contains(core)) return false;
+		for (var other : accounts.values()) {
+			if (other.recovery.closed(core.unit())) return false;
+			var room = other.rooms.get(core.unit());
+			if (room != null && (!room.vacant() || other != account || !room.core().equals(core) || room.revision() > version)) return false;
+		}
+		return true;
+	}
+
+	private boolean hasCapacity(Account account, LegacyFacilities legacy) {
+		long supervised = 0;
+		for (var other : accounts.values()) {
+			if (!account.supervisor.equals(other.supervisor)) continue;
+			long occupied = other.rooms.values().stream().filter(room -> !room.vacant()).count();
+			if (other == account && occupied >= ContainmentConfig.facilityCapacity()) return false;
+			supervised += occupied;
+		}
+		if (legacy != null) supervised += legacy.unloadedRooms(account.supervisor, accounts.keySet());
+		return supervised < ContainmentConfig.supervisorCapacity();
+	}
+
 	boolean canAdmit(UUID owner, UUID id, RoomOccupancy next, LegacyFacilities legacy) {
 		var account = owned(owner, id);
 		if (account == null || next.vacant()) return false;
@@ -186,9 +230,6 @@ final class FacilityLedger extends SavedData {
 	}
 
 	private boolean accepts(Account account, RoomOccupancy next, LegacyFacilities legacy, boolean checkCapacity) {
-		var owner = account.supervisor;
-		long local = 0;
-		long supervised = 0;
 		for (var other : accounts.values()) {
 			if (other.recovery.closed(next.core().unit()) || other.intake.egg(next.specimen()) != null) return false;
 			for (var current : other.rooms.values()) {
@@ -199,17 +240,14 @@ final class FacilityLedger extends SavedData {
 					continue;
 				}
 				if (current.specimen().equals(next.specimen()) || current.entity().equals(next.entity())) return false;
-				if (account == other) local++;
-				if (owner.equals(other.supervisor)) supervised++;
 			}
 		}
-		if (legacy != null) supervised += legacy.unloadedRooms(owner, accounts.keySet());
 		var current = account.rooms.get(next.core().unit());
 		if (current != null) {
 			if (!current.vacant()) return true;
 			if (!current.core().equals(next.core()) || current.revision() >= next.revision()) return false;
 		}
-		return !checkCapacity || local < ContainmentConfig.facilityCapacity() && supervised < ContainmentConfig.supervisorCapacity();
+		return !checkCapacity || hasCapacity(account, legacy);
 	}
 
 	void occupy(UUID id, RoomOccupancy next) {
@@ -249,6 +287,8 @@ final class FacilityLedger extends SavedData {
 			} else if (!recover(world, account, id, expected, species, hasEntity, core.position())) return false;
 		}
 		account.recovery.close(core);
+		account.cores.remove(core);
+		if (account.visit != null && account.visit.core().equals(core)) account.visit = null;
 		account.incidents.cancel();
 		account.meltdowns.remove(core.unit());
 		setDirty();
@@ -484,8 +524,16 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean begin(UUID supervisor, UUID id, long target, long now, int interval) {
+		return begin(supervisor, id, target, now, interval, null);
+	}
+
+	boolean begin(UUID supervisor, UUID id, long target, long now, int interval, ServerLevel level) {
 		var account = owned(supervisor, id);
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
+		if (account.shiftRevision < 0 || account.shiftRevision == Long.MAX_VALUE) return false;
+		if (level != null && !account.cores.isEmpty() && hasCapacity(account, LegacyFacilities.read(level.getServer()))) {
+			account.visit = FacilityVisit.offer(level, this, supervisor, id, account.shiftRevision + 1, List.copyOf(account.cores));
+		}
 		account.target = target;
 		account.shiftRevision++;
 		account.meltdownLevel = 0;
@@ -499,6 +547,37 @@ final class FacilityLedger extends SavedData {
 	boolean active(UUID supervisor, UUID id) {
 		var account = owned(supervisor, id);
 		return account != null && account.target > 0;
+	}
+
+	FacilityVisit visit(UUID owner, UUID id) {
+		var account = owned(owner, id);
+		return account == null || account.target == 0 ? null : account.visit;
+	}
+
+	boolean rejectVisit(UUID owner, UUID id, UUID expected) {
+		var pending = visit(owner, id);
+		if (pending == null || !pending.id().equals(expected)) return false;
+		accounts.get(id).visit = null;
+		setDirty();
+		return true;
+	}
+
+	Intake.Egg approveVisit(ServerPlayer player, UUID id, FacilityVisit expected) {
+		var owner = player.getUUID();
+		var account = owned(owner, id);
+		if (account == null || account.target == 0 || !expected.equals(account.visit)
+				|| !hasCapacity(account, LegacyFacilities.read(player.level().getServer()))
+				|| !expected.eligible(player.level(), this, owner)) return null;
+		// 同一造访使用固定的标本身份，受损存档中的重复记录不能覆盖原凭据或已入室的标本。
+		for (var other : accounts.values()) {
+			if (other.intake.egg(expected.id()) != null || other != account && other.visit != null && other.visit.id().equals(expected.id())) return null;
+			for (var room : other.rooms.values()) if (room.specimen().equals(expected.id())) return null;
+		}
+		var egg = new Intake.Egg(expected.species(), expected.id(), 1, false, Optional.empty(), Optional.empty());
+		if (!expected.equals(account.visit) || !account.intake.admit(egg)) return null;
+		account.visit = null;
+		setDirty();
+		return egg;
 	}
 
 	long shiftRevision(UUID id) { return accounts.get(id).shiftRevision; }
@@ -614,6 +693,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || account.pending < account.target) return false;
 		account.settled += account.pending;
+		account.visit = null;
 		account.meltdowns.clear();
 		account.pending = 0;
 		account.target = 0;
@@ -625,6 +705,7 @@ final class FacilityLedger extends SavedData {
 		var account = owned(supervisor, id);
 		if (account == null || account.target == 0 || penalty < 0) return false;
 		account.settled -= Math.min(penalty, account.settled);
+		account.visit = null;
 		account.incidents.cancel();
 		account.meltdowns.clear();
 		account.pending = 0;

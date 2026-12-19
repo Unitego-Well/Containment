@@ -69,6 +69,19 @@ final class LegacyFacilities extends SavedData {
 		return account != null && FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server), this);
 	}
 
+	Optional<FacilityVisit> visit(UUID facility, CompoundTag account) {
+		var visit = account.getCompoundOrEmpty("intake").getCompoundOrEmpty("visit");
+		var id = visit.read("id", UUIDUtil.CODEC).orElse(null);
+		var unit = visit.read("unit", UUIDUtil.CODEC).orElse(null);
+		var species = visit.read("definition", Identifier.CODEC).orElse(null);
+		if (id == null || unit == null || species == null || !units.containsKey(unit)) return Optional.empty();
+		var binding = units.get(unit);
+		if (binding.read("facility", UUIDUtil.CODEC).filter(facility::equals).isEmpty()) return Optional.empty();
+		return binding.read("position", GlobalPos.CODEC)
+				.map(position -> new FacilityVisit(id, facility, 0, new StationNode.Link(position, unit), species))
+				.filter(pending -> pending.matches(facility, 0));
+	}
+
 	Map<UUID, RoomOccupancy> rooms(UUID facility, UUID owner) {
 		var occupied = new HashMap<UUID, RoomOccupancy>();
 		var account = facilities.get(facility);
