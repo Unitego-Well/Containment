@@ -34,7 +34,7 @@ public final class ChallengeWaves {
 		var level = player.level();
 		var dimension = level.dimension().identifier();
 		var visible = scenes.stream().filter(wave -> wave.visible(dimension, player.position(), level.getGameTime()))
-				.sorted(Comparator.comparingDouble((HordeWave wave) -> wave.via().distToCenterSqr(player.position()))
+				.sorted(Comparator.comparingDouble((HordeWave wave) -> wave.distanceToSqr(player.position()))
 						.thenComparing(HordeWave::id)).limit(LIMIT).sorted(Comparator.comparing(HordeWave::id)).toList();
 		if (visible.equals(current(player))) return;
 		if (visible.isEmpty()) player.removeData(WAVES);
