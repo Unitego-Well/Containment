@@ -105,6 +105,9 @@ class IndependentWorldTest {
 			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
 			subject = cow.getUUID();
 			var snapshot = Remains.capture(level, cow);
+			assertEquals(cow.getMaxHealth(), snapshot.getMaxHealth());
+			assertEquals(cow.getBbHeight(), snapshot.getBbWidth(), 0.001F);
+			assertEquals(cow.getBbWidth() / 2, snapshot.getBbHeight(), 0.001F);
 			assertTrue(level.addFreshEntity(snapshot));
 			remains = snapshot.getUUID();
 			var player = server.createPlayer(profile);
@@ -279,6 +282,8 @@ class IndependentWorldTest {
 		mob.remove(Entity.RemovalReason.KILLED);
 		server.tick(2);
 		var shells = level.getEntitiesOfClass(EggShell.class, player.getBoundingBox().inflate(6));
+		assertTrue(level.getEntitiesOfClass(Remains.class, player.getBoundingBox().inflate(6)).stream()
+				.noneMatch(remains -> remains.snapshot().read("UUID", UUIDUtil.CODEC).filter(mob.getUUID()::equals).isPresent()));
 		assertEquals(1, shells.size());
 		var shell = shells.getFirst();
 		player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(FacilityBlocks.ENCAPSULATOR.get()));

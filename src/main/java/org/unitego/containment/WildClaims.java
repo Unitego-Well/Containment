@@ -14,10 +14,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.containment.FacilityService;
 
 import java.util.HashMap;
@@ -123,40 +125,49 @@ public final class WildClaims extends SavedData {
 	static void removed(EntityLeaveLevelEvent event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
 				|| subject.getRemovalReason() != Entity.RemovalReason.KILLED) return;
+		if (!shell(level, subject) && subject instanceof Mob mob && mob.getEncodeId() != null) {
+			var remains = Remains.capture(level, mob);
+			if (mob instanceof Sweeper sweeper && sweeper.challenge() != null) remains.expireAt(level.getGameTime() + 200);
+			level.addFreshEntity(remains);
+		}
+	}
+
+	private static boolean shell(ServerLevel level, LivingEntity subject) {
 		var server = level.getServer();
 		var state = server.overworld().getDataStorage().get(TYPE);
 		if (state == null) {
-			if (!subject.getPersistentData().contains("containment:issuer") && LegacyFacilities.read(server) == null) return;
+			if (!subject.getPersistentData().contains("containment:issuer") && LegacyFacilities.read(server) == null) return false;
 			state = get(server);
 		}
 		var entity = subject.getUUID();
 		var specimen = state.entities.get(entity);
 		var claim = state.claims.get(specimen);
-		if (claim == null && !subject.getPersistentData().contains("containment:issuer")) return;
+		if (claim == null && !subject.getPersistentData().contains("containment:issuer")) return false;
 		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
 		if (claim == null) {
 			var tag = subject.getPersistentData();
 			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-			if (account == null) return;
+			if (account == null) return false;
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);
 			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(entity);
 			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", 0), false, 0, Optional.empty(), origin);
-			if (!state.insert(specimen, claim)) return;
+			if (!state.insert(specimen, claim)) return false;
 		}
-		if (claim.shell || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2) return;
+		if (claim.shell || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2) return false;
 		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
-		if (shell == null) return;
+		if (shell == null) return false;
 		long expiry = claim.region.isPresent() ? server.overworld().getGameTime() + 12000 : 0;
 		var next = new Claim(claim.facility, type, shell.getUUID(), claim.version + 1, true, expiry, claim.region, claim.origin);
 		shell.bind(specimen, next);
 		shell.setPos(subject.position());
-		if (!level.addFreshEntity(shell)) return;
+		if (!level.addFreshEntity(shell)) return false;
 		state.remove(specimen, claim);
-		if (!state.insert(specimen, next)) { shell.discard(); state.insert(specimen, claim); return; }
+		if (!state.insert(specimen, next)) { shell.discard(); state.insert(specimen, claim); return false; }
 		FacilityLedger.get(server).suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
 		claim.origin.ifPresent(link -> {
 			if (link.position().dimension() == level.dimension() && level.isLoaded(link.position().pos())
 					&& level.getBlockEntity(link.position().pos()) instanceof StationNode node && node.link().equals(link)) node.retire(subject);
 		});
+		return true;
 	}
 }

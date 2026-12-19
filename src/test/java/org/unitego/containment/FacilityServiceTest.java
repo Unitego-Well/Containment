@@ -27,6 +27,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -46,6 +47,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -54,6 +56,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 import org.unitego.seedoflight.api.containment.FacilityService;
@@ -184,6 +187,30 @@ class FacilityServiceTest {
 	private static ItemStack stack(Item item, int count) {
 		return new ItemStack(Holder.direct(item, COMPONENTS), count);
 	}
+	@Test void onlyKilledSerializableMobsBecomeRemains() {
+		var mob = mock(Mob.class);
+		when(mob.level()).thenReturn(level);
+		when(mob.getPersistentData()).thenReturn(new CompoundTag());
+		when(mob.getUUID()).thenReturn(UUID.randomUUID());
+		when(mob.getEncodeId()).thenReturn("minecraft:cow");
+		var remains = mock(Remains.class);
+		try (var snapshots = mockStatic(Remains.class)) {
+			snapshots.when(() -> Remains.capture(level, mob)).thenReturn(remains);
+			for (var reason : Entity.RemovalReason.values()) {
+				when(mob.getRemovalReason()).thenReturn(reason);
+				WildClaims.removed(new EntityLeaveLevelEvent(mob, level));
+			}
+			when(mob.getRemovalReason()).thenReturn(Entity.RemovalReason.KILLED);
+			when(mob.getEncodeId()).thenReturn(null);
+			WildClaims.removed(new EntityLeaveLevelEvent(mob, level));
+			when(player.getRemovalReason()).thenReturn(Entity.RemovalReason.KILLED);
+			WildClaims.removed(new EntityLeaveLevelEvent(player, level));
+			snapshots.verify(() -> Remains.capture(level, mob));
+			snapshots.verifyNoMoreInteractions();
+			verify(level).addFreshEntity(remains);
+		}
+	}
+
 	@Nested
 	class Stations {
 		private static final BlockPos DOOR = new BlockPos(3, 1, 0);
