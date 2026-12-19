@@ -1,7 +1,11 @@
 package org.unitego.containment;
 
+import io.netty.buffer.Unpooled;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -12,10 +16,12 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -49,6 +55,8 @@ class ConductorPanelTest {
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<ConductorUnitData>> UNIT =
 			DeferredHolder.create(NeoForgeRegistries.Keys.ATTACHMENT_TYPES, Identifier.parse("lobecorp:conductor_control_unit"));
 	private static final BlockPos POINT = new BlockPos(5, 1, 3);
+	private static final Vec3 SURFACE = Vec3.atBottomCenterOf(POINT).add(0, -0.5, 0);
+	private static final Offer GROUND = new Offer(Identifier.parse("example:meteor"), true, 0);
 	private final MinecraftServer server = mock(MinecraftServer.class);
 	private final ServerLevel level = mock(ServerLevel.class);
 	private final ServerLevel other = mock(ServerLevel.class);
@@ -262,6 +270,174 @@ class ConductorPanelTest {
 		assertEquals(-2, panel.control(owner, request).action());
 		assertEquals(before, data.unit(id));
 		verify(provider).commandSkill(skill.id(), member);
+	}
+
+	private CommandSkills groundProvider() {
+		var provider = (CommandSkills) member;
+		when(provider.commandSkills()).thenReturn(List.of(GROUND));
+		when(provider.commandPositionRange(GROUND.id())).thenReturn(20D);
+		when(owner.getEyePosition()).thenReturn(new Vec3(0, 1.6, 0));
+		when(member.getEyePosition()).thenReturn(new Vec3(0, 2, 0));
+		when(level.hasChunksAt(any(BlockPos.class), any(BlockPos.class))).thenReturn(true);
+		when(level.clip(any(ClipContext.class))).thenAnswer(call -> {
+			ClipContext ray = call.getArgument(0);
+			if (ray.getFrom().equals(POINT.getCenter())) {
+				assertEquals(Vec3.atBottomCenterOf(POINT.below()), ray.getTo());
+				return new BlockHitResult(SURFACE, Direction.UP, POINT.below(), false);
+			}
+			return BlockHitResult.miss(ray.getTo(), Direction.UP, POINT);
+		});
+		return provider;
+	}
+
+	private Control groundRequest(Control ticket) {
+		return new Control(ticket.token(), Control.SKILL_AT, Control.EMPTY, POINT, List.of(id), List.of(GROUND));
+	}
+
+	@Test
+	void groundOrderUsesTheLiveSelectionAndServerSurfaceAndConsumesItsTicketOnce() {
+		var provider = groundProvider();
+		join();
+		now += 5;
+		var ticket = panel.control(owner, new Control(Control.EMPTY, -1, Control.EMPTY, BlockPos.ZERO, List.of(id)));
+		assertEquals(id, ticket.target());
+		assertEquals(List.of(GROUND), ticket.skills());
+		var request = groundRequest(ticket);
+		var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+		try {
+			Control.CODEC.encode(buffer, request);
+			var decoded = Control.CODEC.decode(buffer);
+			assertEquals(request, decoded);
+			assertFalse(buffer.isReadable());
+			when(provider.commandSkillAt(GROUND.id(), SURFACE)).thenReturn(true);
+			now++;
+			assertNull(panel.control(supervisor(UUID.randomUUID()), decoded));
+			assertEquals(-1, panel.control(owner, decoded).action());
+			now++;
+			assertNull(panel.control(owner, decoded));
+			verify(provider).commandSkillAt(GROUND.id(), SURFACE);
+			verify(provider, never()).commandSkill(any(), any());
+		} finally {
+			buffer.release();
+		}
+	}
+
+	@Test
+	void groundOrdersRejectForgedTargetsUnsupportedSkillsAndStaleOffersBeforeStopping() {
+		var provider = groundProvider();
+		var joined = join();
+		now++;
+		var ticket = panel.control(owner, order(joined, Command.MOVE));
+		var before = data.unit(id);
+		clearInvocations(member.getNavigation());
+		var entityOnly = new Offer(Identifier.parse("example:mark"), true, 0);
+		when(provider.commandSkills()).thenReturn(List.of(GROUND, entityOnly));
+		now++;
+		var mixed = new Control(ticket.token(), Control.SKILL_AT, UUID.randomUUID(), POINT, List.of(id), List.of(GROUND));
+		ticket = panel.control(owner, mixed);
+		assertEquals(-2, ticket.action());
+		now++;
+		var unsupported = new Control(ticket.token(), Control.SKILL_AT, Control.EMPTY, POINT, List.of(id), List.of(entityOnly));
+		ticket = panel.control(owner, unsupported);
+		assertEquals(-2, ticket.action());
+		now++;
+		var missing = new Control(ticket.token(), Control.SKILL, Control.EMPTY, POINT, List.of(id), List.of(GROUND));
+		ticket = panel.control(owner, missing);
+		assertEquals(-2, ticket.action());
+		when(provider.commandSkills()).thenReturn(List.of(new Offer(GROUND.id(), false, 0)));
+		now++;
+		ticket = panel.control(owner, groundRequest(ticket));
+		assertEquals(-2, ticket.action());
+		when(provider.commandSkills()).thenReturn(List.of(new Offer(GROUND.id(), true, 1)));
+		now++;
+		assertEquals(-2, panel.control(owner, groundRequest(ticket)).action());
+		assertEquals(before, data.unit(id));
+		verify(member.getNavigation(), never()).stop();
+		verify(provider, never()).commandSkillAt(any(), any());
+		verify(provider, never()).commandSkill(any(), any());
+	}
+
+	@Test
+	void groundOrderRejectsALiveMemberReassignedAfterTheRosterWasSent() {
+		var provider = groundProvider();
+		var request = groundRequest(join());
+		var visitor = "supervisor/" + UUID.randomUUID();
+		data.putTeam(visitor);
+		assertTrue(data.update(member, state -> state.team = visitor));
+		now++;
+		var reply = panel.control(owner, request);
+		assertEquals(-2, reply.action());
+		assertTrue(reply.selection().isEmpty());
+		assertTrue(reply.skills().isEmpty());
+		assertEquals(visitor, data.unit(id).team());
+		verify(provider, never()).commandSkillAt(any(), any());
+	}
+
+	@Test
+	void groundOrderRequiresBothSightLinesLoadedTerrainAndBothRanges() {
+		var provider = groundProvider();
+		var request = groundRequest(join());
+		when(level.isLoaded(POINT)).thenReturn(false, true);
+		assertFalse(ConductorPanel.cast(owner, request));
+		verify(level, never()).clip(any(ClipContext.class));
+		when(level.getWorldBorder().isWithinBounds(POINT)).thenReturn(false, true);
+		assertFalse(ConductorPanel.cast(owner, request));
+		when(level.isOutsideBuildHeight(POINT)).thenReturn(true, false);
+		assertFalse(ConductorPanel.cast(owner, request));
+		when(level.hasChunksAt(any(BlockPos.class), any(BlockPos.class))).thenReturn(false, true);
+		assertFalse(ConductorPanel.cast(owner, request));
+		when(owner.position()).thenReturn(SURFACE.add(32.01, 0, 0), Vec3.ZERO);
+		assertFalse(ConductorPanel.cast(owner, request));
+		when(member.position()).thenReturn(SURFACE.add(0, 20.01, 0), Vec3.ZERO);
+		assertFalse(ConductorPanel.cast(owner, request));
+		doReturn(BlockHitResult.miss(SURFACE, Direction.UP, POINT)).when(level).clip(
+				argThat(ray -> ray.getFrom().equals(POINT.getCenter())));
+		assertFalse(ConductorPanel.cast(owner, request));
+		verify(provider, never()).commandSkillAt(any(), any());
+	}
+
+	@Test
+	void groundOrderChecksTheOwnerAndCasterIndependentlyForObstructions() {
+		var provider = groundProvider();
+		var request = groundRequest(join());
+		var ownerEye = owner.getEyePosition();
+		var casterEye = member.getEyePosition();
+		var blocked = new BlockHitResult(new Vec3(2, 1, 1), Direction.WEST, new BlockPos(2, 1, 1), false);
+		var clear = BlockHitResult.miss(SURFACE, Direction.UP, POINT);
+		doReturn(blocked, clear).when(level).clip(argThat(ray -> ray.getFrom().equals(ownerEye)));
+		assertFalse(ConductorPanel.cast(owner, request));
+		doReturn(blocked, clear).when(level).clip(argThat(ray -> ray.getFrom().equals(casterEye)));
+		assertFalse(ConductorPanel.cast(owner, request));
+		verify(provider, never()).commandSkillAt(any(), any());
+		when(provider.commandSkillAt(GROUND.id(), SURFACE)).thenReturn(true);
+		assertTrue(ConductorPanel.cast(owner, request));
+	}
+
+	@Test
+	void rejectedGroundCastRestoresMovementAndOldSessionCannotFollowTheOwnerAcrossWorlds() {
+		var provider = groundProvider();
+		var joined = join();
+		now++;
+		var moved = panel.control(owner, order(joined, Command.MOVE));
+		var before = data.unit(id);
+		var request = groundRequest(moved);
+		when(provider.commandSkillAt(GROUND.id(), SURFACE)).thenAnswer(call -> {
+			assertEquals(OrderType.NONE, data.unit(id).order());
+			assertNull(panel.control(owner, request));
+			return false;
+		});
+		now++;
+		var rejected = panel.control(owner, request);
+		assertEquals(-2, rejected.action());
+		assertEquals(before, data.unit(id));
+		assertEquals(Vec3.atBottomCenterOf(POINT), member.getData(UNIT).destination);
+		now++;
+		assertNull(panel.control(owner, request));
+		when(owner.level()).thenReturn(other);
+		assertNull(panel.control(owner, groundRequest(rejected)));
+		when(owner.level()).thenReturn(level);
+		assertNull(panel.control(owner, groundRequest(rejected)));
+		verify(provider).commandSkillAt(GROUND.id(), SURFACE);
 	}
 
 	@Test

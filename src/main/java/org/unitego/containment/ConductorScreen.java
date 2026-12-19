@@ -9,6 +9,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
@@ -21,6 +22,7 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 import org.lwjgl.glfw.GLFW;
 import org.unitego.containment.ConductorPanel.Command;
 import org.unitego.containment.ConductorPanel.Control;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.HashSet;
@@ -170,7 +172,7 @@ public final class ConductorScreen extends Screen {
 			int index = skillOffset + (int) (event.y() - 28) / CARD_HEIGHT;
 			if (index < skills.size() && skills.get(index).remainingTicks() == 0) {
 				aiming = skills.get(index);
-				if (!aiming.targeted()) cast(null);
+				if (!aiming.targeted()) cast(null, null);
 			}
 			return true;
 		}
@@ -205,7 +207,9 @@ public final class ConductorScreen extends Screen {
 		}
 		if (aiming != null) {
 			if (event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) aiming = null;
-			else if (nearest != null) cast(nearest);
+			else if (nearest != null) cast(nearest, null);
+			else if (hit.getType() == HitResult.Type.BLOCK && hit.getDirection() == Direction.UP
+					&& world.hasChunkAt(hit.getBlockPos())) cast(null, hit.getBlockPos().above());
 			return true;
 		}
 		var command = event.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT ? Command.MOVE : action;
@@ -215,10 +219,13 @@ public final class ConductorScreen extends Screen {
 		return true;
 	}
 
-	private void cast(Mob target) {
+	private void cast(Mob target, BlockPos ground) {
 		if (Control.EMPTY.equals(token) || selected.size() != 1) return;
-		ClientPacketDistributor.sendToServer(new Control(token, Control.SKILL, target == null ? Control.EMPTY : target.getUUID(),
-				owner.blockPosition(), List.copyOf(selected), List.of(aiming)));
+		if (ground != null && (!(world.getEntity(selected.iterator().next()) instanceof CommandSkills provider)
+				|| !(provider.commandPositionRange(aiming.id()) > 0))) return;
+		ClientPacketDistributor.sendToServer(new Control(token, ground == null ? Control.SKILL : Control.SKILL_AT,
+				target == null ? Control.EMPTY : target.getUUID(), ground == null ? owner.blockPosition() : ground,
+				List.copyOf(selected), List.of(aiming)));
 		aiming = null;
 		token = Control.EMPTY;
 		refresh = 20;

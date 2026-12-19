@@ -27,6 +27,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
@@ -656,6 +657,43 @@ class IndependentWorldTest {
 		assertEquals(4, CommandSkills.available(queen).size());
 		assertFalse(caster.commandSkill(guard, queen));
 		queen.discard();
+		checkQueenStarfall(server, type);
+	}
+
+	private static void checkQueenStarfall(HeadlessTestServer server, EntityType<?> type) {
+		var level = server.overworld();
+		var queen = assertInstanceOf(Mob.class, type.create(level, EntitySpawnReason.COMMAND));
+		queen.setPos(Vec3.atBottomCenterOf(CORE.west(2)));
+		queen.setNoGravity(true);
+		assertTrue(level.addFreshEntity(queen));
+		var caster = assertInstanceOf(CommandSkills.class, queen);
+		var starfall = Identifier.parse("lobecorp:the_queen_of_hatred_starfall");
+		var mark = Identifier.parse("lobecorp:the_queen_of_hatred_mark");
+		var destination = CORE.east(5);
+		var center = Vec3.atBottomCenterOf(destination);
+		var support = level.getBlockState(destination.below());
+		level.setBlockAndUpdate(destination.below(), Blocks.STONE.defaultBlockState());
+		var space = VirtualSpace.of(level);
+		int initial = space.size();
+		assertEquals(0, caster.commandPositionRange(mark));
+		assertFalse(caster.commandSkillAt(mark, center));
+		assertEquals(20, caster.commandPositionRange(starfall));
+		assertTrue(caster.commandSkillAt(starfall, center));
+		assertEquals(900, EntitySkillCooldownClock.remaining(queen, starfall));
+		server.tick(19);
+		assertEquals(initial, space.size());
+		server.tick(1);
+		assertEquals(initial + 1, space.size());
+		var stars = level.getEntitiesOfClass(Projectile.class, new AABB(center.add(-3, 11, -3), center.add(3, 19, 3)),
+				projectile -> projectile.getOwner() == queen);
+		assertEquals(1, stars.size());
+		var offset = stars.getFirst().position().subtract(center);
+		assertTrue(offset.horizontalDistanceSqr() <= 2.5 * 2.5 && offset.y >= 12 && offset.y <= 18);
+		queen.discard();
+		server.tick(1);
+		assertEquals(initial, space.size());
+		assertTrue(stars.getFirst().isRemoved());
+		level.setBlockAndUpdate(destination.below(), support);
 	}
 
 	private static void checkQueenPillar(HeadlessTestServer server, Mob queen, CommandSkills caster) {

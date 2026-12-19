@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
@@ -21,6 +22,7 @@ import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -57,6 +59,7 @@ final class ConductorPanel {
 	record Control(UUID token, int action, UUID target, BlockPos destination, List<UUID> selection, List<Offer> skills) implements CustomPacketPayload {
 		static final UUID EMPTY = new UUID(0, 0);
 		static final int SKILL = -3;
+		static final int SKILL_AT = -4;
 		static final StreamCodec<RegistryFriendlyByteBuf, Offer> OFFER = StreamCodec.composite(
 				Identifier.STREAM_CODEC, Offer::id, ByteBufCodecs.BOOL, Offer::targeted, ByteBufCodecs.VAR_INT, Offer::remainingTicks, Offer::new);
 		static final Type<Control> TYPE = new Type<>(Identifier.fromNamespaceAndPath(Containment.ID, "squad"));
@@ -172,7 +175,7 @@ final class ConductorPanel {
 	}
 
 	private boolean dispatch(ServerPlayer actor, Session previous, Control input) {
-		if (input.action == Control.SKILL) return cast(actor, input);
+		if (input.action == Control.SKILL || input.action == Control.SKILL_AT) return cast(actor, input);
 		if (input.action < 0 || input.action >= Command.values().length || !input.skills.isEmpty()) return false;
 		var members = input.selection.isEmpty() ? previous.members : input.selection;
 		return execute(actor, Command.values()[input.action], input.target, input.destination, members);
@@ -187,15 +190,24 @@ final class ConductorPanel {
 	}
 
 	static boolean cast(ServerPlayer actor, ConductorData data, Mob caster, Control request) {
-		if (!(caster instanceof CommandSkills provider) || request.action != Control.SKILL || request.skills.size() != 1
+		boolean ground = request.action == Control.SKILL_AT;
+		if (!(caster instanceof CommandSkills provider) || (!ground && request.action != Control.SKILL) || request.skills.size() != 1
 				|| request.selection.size() != 1 || !request.selection.getFirst().equals(caster.getUUID())) return false;
 		var unit = data.unit(caster.getUUID());
 		if (unit == null || !team(actor).equals(unit.team())) return false;
 		var skill = request.skills.getFirst();
 		if (skill.remainingTicks() != 0 || !CommandSkills.available(caster).contains(skill)) return false;
 		Mob target = caster;
-		if (skill.targeted()) {
-			if (!(actor.level().getEntity(request.target) instanceof Mob victim) || victim instanceof Employee
+		Vec3 position = null;
+		if (ground) {
+			if (!skill.targeted() || !request.target.equals(Control.EMPTY) || caster.level() != actor.level()) return false;
+			double range = provider.commandPositionRange(skill.id());
+			if (!(range > 0)) return false;
+			position = groundPosition(actor, request.destination);
+			if (position == null || !CommandSkills.canTargetPosition(actor, position, 32)
+					|| !CommandSkills.canTargetPosition(caster, position, range)) return false;
+		} else if (skill.targeted()) {
+			if (request.target.equals(Control.EMPTY) || !(actor.level().getEntity(request.target) instanceof Mob victim) || victim instanceof Employee
 					|| actor.distanceToSqr(victim) > 32 * 32 || actor.isAlliedTo(victim) || !actor.hasLineOfSight(victim)
 					|| !caster.hasLineOfSight(victim) || !data.canTarget(caster.getUUID(), victim)) return false;
 			target = victim;
@@ -208,13 +220,25 @@ final class ConductorPanel {
 		var stopped = data.unit(caster.getUUID());
 		boolean accepted = false;
 		try {
-			accepted = provider.commandSkill(skill.id(), target);
+			accepted = ground ? provider.commandSkillAt(skill.id(), position) : provider.commandSkill(skill.id(), target);
 			return accepted;
 		} finally {
 			if (!accepted && stopped != null && stopped.equals(data.unit(caster.getUUID()))) {
 				data.update(caster, state -> state.read(unit));
 			}
 		}
+	}
+
+	private static Vec3 groundPosition(ServerPlayer actor, BlockPos destination) {
+		var level = actor.level();
+		var support = destination.below();
+		if (level.isOutsideBuildHeight(destination) || level.isOutsideBuildHeight(support)
+				|| !level.getWorldBorder().isWithinBounds(destination) || !level.isLoaded(destination)) return null;
+		// 只传方块坐标，在服务端按格子中心重新取台阶等实际支撑面的高度。
+		var hit = level.clip(new ClipContext(destination.getCenter(), Vec3.atBottomCenterOf(support),
+				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
+		return hit.getType() == HitResult.Type.BLOCK && hit.getDirection() == Direction.UP && hit.getBlockPos().equals(support)
+				? hit.getLocation() : null;
 	}
 
 	void open(ServerPlayer actor) {
