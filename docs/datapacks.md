@@ -8,6 +8,12 @@
 
 奖励池重载时只解析已注册物品和数量，抽中后使用原版物品模板创建新栈。实际堆叠上限由绑定后的物品组件决定，超限时原版记录警告并跳过该次发放。
 
+## 服务器收容配置
+
+独立收容读取 `containment-server.toml` 的 `[containment]` 段。`wild_region_width` 默认 256 格，新登记按维度、物种和网格去重，负坐标向下取整。调整宽度时沿用已登记的网格编号。`wild_shell_timeout` 默认 12000 游戏刻，只在生成野外卵壳时计算截止刻。两个值均为正整数。
+
+房间内部最小尺寸由 `min_room_width`、`min_room_length`、`min_room_height` 指定，默认 5 × 5 × 4。最大尺寸对应 `max_room_width`、`max_room_length`、`max_room_height`，默认 15 × 15 × 10。六个值的范围都是 1 至 32，允许水平旋转，长宽必须按同一朝向同时满足上下限。重新扫描和工作结算会复核尺寸。
+
 ## 工作方案
 
 数据包 `data/example/containment/work_programs/orchid.json` 定义 `example:orchid` 的工作方案。工作类型是带命名空间的 ID。未指定两个 `per_box` 字段时，每个正向箱格各产生 1 点待结算能源和物种研究点。一个方案最多 4096 箱，阶段必须具有不同 ID，按列表顺序解锁。将完整方案的 `enabled` 改为 `false` 可停用 Java 默认值。

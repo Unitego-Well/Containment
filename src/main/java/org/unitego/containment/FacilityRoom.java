@@ -55,6 +55,7 @@ final class FacilityRoom {
 	}
 
 	boolean unchanged(ServerLevel level) {
+		if (!ContainmentConfig.dimensions().accepts(bounds)) return false;
 		for (var entry : structure.entrySet()) {
 			if (level.getBlockState(entry.getKey()) != entry.getValue()) return false;
 		}
@@ -97,6 +98,7 @@ final class FacilityRoom {
 
 	static FacilityRoom scan(ServerLevel level, StationNode core) {
 		var room = new FacilityRoom();
+		var dimensions = ContainmentConfig.dimensions();
 		var seed = core.getBlockPos().relative(core.getBlockState().getValue(BlockStateProperties.HORIZONTAL_FACING));
 		var frontier = new ArrayDeque<BlockPos>();
 		var visited = new HashSet<BlockPos>();
@@ -130,14 +132,13 @@ final class FacilityRoom {
 			}
 			room.interior.add(pos);
 			room.bounds = room.bounds == null ? new AABB(pos) : room.bounds.minmax(new AABB(pos));
-			if (room.bounds.getXsize() > 15 || room.bounds.getZsize() > 15 || room.bounds.getYsize() > 10) return null;
+			if (!dimensions.fits(room.bounds)) return null;
 			for (var direction : DIRECTIONS) {
 				var next = pos.relative(direction);
 				if (visited.add(next)) frontier.addLast(next);
 			}
 		}
-		if (room.bounds == null || room.bounds.getXsize() < 5 || room.bounds.getZsize() < 5
-				|| room.bounds.getYsize() < 4 || room.doors.isEmpty()) return null;
+		if (room.bounds == null || !dimensions.accepts(room.bounds) || room.doors.isEmpty()) return null;
 		for (var entry : room.structure.entrySet()) {
 			var state = entry.getValue();
 			if (state.is(FacilityBlocks.CORE.get()) && !core.getBlockPos().equals(entry.getKey())

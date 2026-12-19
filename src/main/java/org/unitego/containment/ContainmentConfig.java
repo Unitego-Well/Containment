@@ -1,0 +1,49 @@
+package org.unitego.containment;
+
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+final class ContainmentConfig {
+	private static final ModConfigSpec.Builder RULES = new ModConfigSpec.Builder().push("containment");
+	private static final ModConfigSpec.IntValue WILD_REGION_WIDTH = RULES.defineInRange("wild_region_width", 256, 1, Integer.MAX_VALUE);
+	private static final ModConfigSpec.IntValue WILD_SHELL_TIMEOUT = RULES.defineInRange("wild_shell_timeout", 12000, 1, Integer.MAX_VALUE);
+	private static final ModConfigSpec.IntValue MIN_WIDTH = RULES.defineInRange("min_room_width", 5, 1, 32);
+	private static final ModConfigSpec.IntValue MIN_LENGTH = RULES.defineInRange("min_room_length", 5, 1, 32);
+	private static final ModConfigSpec.IntValue MIN_HEIGHT = RULES.defineInRange("min_room_height", 4, 1, 32);
+	private static final ModConfigSpec.IntValue MAX_WIDTH = RULES.defineInRange("max_room_width", 15, 1, 32);
+	private static final ModConfigSpec.IntValue MAX_LENGTH = RULES.defineInRange("max_room_length", 15, 1, 32);
+	private static final ModConfigSpec.IntValue MAX_HEIGHT = RULES.defineInRange("max_room_height", 10, 1, 32);
+	static final ModConfigSpec SPEC = RULES.pop().build();
+
+	private static int read(ModConfigSpec.IntValue setting) {
+		return SPEC.isLoaded() ? setting.get() : setting.getDefault();
+	}
+
+	static int regionWidth() { return read(WILD_REGION_WIDTH); }
+
+	static long shellExpiry(long now) {
+		return Math.addExact(now, read(WILD_SHELL_TIMEOUT));
+	}
+
+	static Dimensions dimensions() {
+		return new Dimensions(read(MIN_WIDTH), read(MIN_LENGTH), read(MIN_HEIGHT), read(MAX_WIDTH), read(MAX_LENGTH), read(MAX_HEIGHT));
+	}
+
+	record Dimensions(int minWidth, int minLength, int minHeight, int maxWidth, int maxLength, int maxHeight) {
+		boolean fits(AABB bounds) {
+			double x = bounds.getXsize();
+			double z = bounds.getZsize();
+			return bounds.getYsize() <= maxHeight && (x <= maxWidth && z <= maxLength || z <= maxWidth && x <= maxLength);
+		}
+
+		boolean accepts(AABB bounds) {
+			double x = bounds.getXsize();
+			double z = bounds.getZsize();
+			return bounds.getYsize() >= minHeight && bounds.getYsize() <= maxHeight && (matches(x, z) || matches(z, x));
+		}
+
+		private boolean matches(double width, double length) {
+			return width >= minWidth && width <= maxWidth && length >= minLength && length <= maxLength;
+		}
+	}
+}

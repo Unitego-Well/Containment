@@ -1,7 +1,9 @@
 package org.unitego.containment;
 
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddServerReloadListenersEvent;
@@ -15,8 +17,9 @@ public final class Containment {
 	public static final String ID = "containment";
 	static final boolean STANDALONE = !ModList.get().isLoaded("lobecorp");
 
-	public Containment(IEventBus bus) {
+	public Containment(IEventBus bus, ModContainer container) {
 		if (STANDALONE) {
+			container.registerConfig(ModConfig.Type.SERVER, ContainmentConfig.SPEC);
 			Backstreets.init(bus);
 			ToolEffects.init(bus);
 			NeoForge.EVENT_BUS.addListener(ToolEffects::register);

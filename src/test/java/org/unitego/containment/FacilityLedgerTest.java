@@ -2,6 +2,7 @@ package org.unitego.containment;
 
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
@@ -137,6 +138,20 @@ class FacilityLedgerTest {
 		assertNull(restored.recall(unit, GlobalPos.of(Level.NETHER, BlockPos.ZERO)));
 		assertEquals(410, restored.recall(unit, home).cooldown());
 		assertFalse(restored.suppress(unit));
+	}
+
+	@Test void roomLimitsAllowRotationButBothBoundsMustMatchOneOrientation() {
+		var defaults = ContainmentConfig.dimensions();
+		assertTrue(defaults.accepts(new AABB(0, 0, 0, 5, 4, 5)));
+		assertTrue(defaults.accepts(new AABB(0, 0, 0, 15, 10, 15)));
+		assertFalse(defaults.fits(new AABB(0, 0, 0, 16, 10, 15)));
+		var limits = new ContainmentConfig.Dimensions(3, 9, 4, 5, 12, 8);
+		assertTrue(limits.accepts(new AABB(0, 0, 0, 11, 4, 3)));
+		assertTrue(limits.fits(new AABB(0, 0, 0, 4, 2, 4)));
+		assertFalse(limits.accepts(new AABB(0, 0, 0, 4, 4, 4)));
+		assertFalse(limits.fits(new AABB(0, 0, 0, 9, 4, 9)));
+		assertFalse(limits.accepts(new AABB(0, 0, 0, 4, 9, 9)));
+		assertEquals(12123L, ContainmentConfig.shellExpiry(123));
 	}
 
 	@Test void wildSlotsUseFloorDivisionAndRejectStaleReleases() {

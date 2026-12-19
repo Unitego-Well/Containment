@@ -36,7 +36,8 @@ public final class WildClaims extends SavedData {
 		).apply(fields, Region::new));
 
 		static Region at(GlobalPos pos, Identifier species) {
-			return new Region(pos.dimension(), Math.floorDiv(pos.pos().getX(), 256), Math.floorDiv(pos.pos().getZ(), 256), species);
+			int width = ContainmentConfig.regionWidth();
+			return new Region(pos.dimension(), Math.floorDiv(pos.pos().getX(), width), Math.floorDiv(pos.pos().getZ(), width), species);
 		}
 	}
 
@@ -156,7 +157,7 @@ public final class WildClaims extends SavedData {
 		if (claim.shell || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2) return false;
 		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
 		if (shell == null) return false;
-		long expiry = claim.region.isPresent() ? server.overworld().getGameTime() + 12000 : 0;
+		long expiry = claim.region.isPresent() ? ContainmentConfig.shellExpiry(server.overworld().getGameTime()) : 0;
 		var next = new Claim(claim.facility, type, shell.getUUID(), claim.version + 1, true, expiry, claim.region, claim.origin);
 		shell.bind(specimen, next);
 		shell.setPos(subject.position());
