@@ -50,6 +50,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.unitego.lobecorp.integration.HeadlessTestServer;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.virtue.VirtueType;
+import org.unitego.seedoflight.api.virtue.Virtues;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
@@ -224,6 +226,7 @@ class IndependentWorldTest {
 	private static void checkFollowUps(HeadlessTestServer server, ServerPlayer player) {
 		var level = server.overworld();
 		var item = BuiltInRegistries.ITEM.getOptional(Identifier.parse("lobecorp:amita_weapon")).orElseThrow();
+		for (var virtue : VirtueType.values()) Virtues.setPoints(player, virtue, 45);
 		for (boolean replace : new boolean[]{false, true}) {
 			var target = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
 			assertNotNull(target);
