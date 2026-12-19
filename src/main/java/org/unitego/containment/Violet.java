@@ -40,13 +40,14 @@ import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
+import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-final class Violet extends PathfinderMob implements Enemy, CombatParticipant, CommandSkills {
+final class Violet extends PathfinderMob implements Enemy, CombatParticipant, CommandSkills, Stun.Interruptible {
 	private static final DeferredRegister.Entities TYPES = DeferredRegister.createEntities("lobecorp");
 	private static final DeferredRegister.Items EGGS = DeferredRegister.createItems("lobecorp");
 	private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, "lobecorp");
@@ -174,6 +175,12 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		return true;
 	}
 
+	@Override public void interruptForStun() {
+		casting = null;
+		victim = null;
+		windup = 0;
+	}
+
 	@Override protected void customServerAiStep(ServerLevel world) {
 		super.customServerAiStep(world);
 		var target = getTarget();
@@ -181,9 +188,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		if (shrine()) return;
 		if (recovery > 0) recovery--;
 		if (ResourceBreaks.preventsCombat(this)) {
-			casting = null;
-			victim = null;
-			windup = 0;
+			interruptForStun();
 			return;
 		}
 		if (casting != null) {

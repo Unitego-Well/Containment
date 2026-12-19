@@ -33,10 +33,11 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
+import org.unitego.seedoflight.api.control.Stun;
 
 import java.util.UUID;
 
-final class Sweeper extends PathfinderMob implements Enemy {
+final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 	private static final DeferredRegister.Entities TYPES = DeferredRegister.createEntities("lobecorp");
 	static final DeferredHolder<EntityType<?>, EntityType<Sweeper>> TYPE = TYPES.registerEntityType(
 			"sweeper", Sweeper::new, MobCategory.MONSTER, builder -> builder.sized(0.75F, 1.95F));
@@ -95,6 +96,12 @@ final class Sweeper extends PathfinderMob implements Enemy {
 			if (level.noCollision(mob) && level.isUnobstructed(mob)) return level.addFreshEntity(mob) ? mob : null;
 		}
 		return null;
+	}
+
+	@Override public void interruptForStun() {
+		for (var goal : goalSelector.getAvailableGoals()) {
+			if (goal.isRunning() && (goal.getGoal() == leap || goal.getGoal() instanceof SweeperCleanup)) goal.stop();
+		}
 	}
 
 	@Override public void travel(Vec3 input) {
