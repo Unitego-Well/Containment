@@ -436,6 +436,7 @@ class FacilityServiceTest {
 			when(specimen.getPersistentData()).thenReturn(new CompoundTag());
 			when(specimen.position()).thenReturn(Vec3.atCenterOf(INSIDE));
 			when(player.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+			doReturn(EntityType.PLAYER).when(player).getType();
 			when(player.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
 			when(player.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
 			reserve();

@@ -32,6 +32,7 @@ import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.containment.conductor.ConductorOrders;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.seedoflight.api.combat.CombatRelations;
@@ -142,7 +143,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	@Override public boolean commandSkill(Identifier id, Mob target) { return begin(id, target); }
 
 	private boolean begin(Identifier id, LivingEntity target) {
-		if (shrine() || !isAlive() || isNoAi() || recovery > 0 || !(level() instanceof ServerLevel)) return false;
+		if (shrine() || !isAlive() || isNoAi() || ResourceBreaks.preventsCombat(this) || recovery > 0 || !(level() instanceof ServerLevel)) return false;
 		if (remaining == 0) {
 			if (!BURST_SKILL.equals(id)) return false;
 			windup = 100;
@@ -170,6 +171,12 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		if (shrine()) return;
 		if (recovery > 0) recovery--;
 		if (barrageCooldown > 0) barrageCooldown--;
+		if (ResourceBreaks.preventsCombat(this)) {
+			casting = null;
+			victim = null;
+			windup = 0;
+			return;
+		}
 		if (casting != null) {
 			if (--windup == 0) finish(world);
 			return;

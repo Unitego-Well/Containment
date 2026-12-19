@@ -152,7 +152,7 @@ class IndependentWorldTest {
 			assertNotNull(LegacyFacilities.read(server));
 			for (var identity : delivered) assertNull(server.overworld().getEntity(identity));
 			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
-			assertEquals(0.5D, restored.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
+			assertEquals(0.5D, restored.getAttribute(CombatAttributes.DAMAGE_TAKEN).getBaseValue());
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
 			assertEquals(new CombatAttachments.Balances(7, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
 			var state = restored.getData(CombatAttachments.BREAK);
@@ -463,10 +463,14 @@ class IndependentWorldTest {
 		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", false));
 		CombatResources.restore(subject, Resource.SPIRIT, 20);
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", true));
-		assertEquals(subject.getMaxHealth() / 4, CombatResources.resolve(subject, Map.of(Channel.THE_SOUL, 25F)));
+		float fullHealth = subject.getMaxHealth();
+		float overflow = CombatResources.resolve(subject, Map.of(Channel.THE_SOUL, 25F));
+		assertEquals(fullHealth * 0.9F, subject.getMaxHealth(), 0.0001F);
+		assertEquals(subject.getMaxHealth() / 4, overflow);
 		assertTrue(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", false));
 		CombatResources.restore(subject, Resource.SOUL, 20);
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("soul_broken", true));
+		assertEquals(fullHealth, subject.getMaxHealth());
 	}
 
 	private static void checkWarp(HeadlessTestServer server) {
