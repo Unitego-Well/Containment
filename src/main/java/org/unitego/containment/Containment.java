@@ -37,6 +37,8 @@ public final class Containment {
 			NeoForge.EVENT_BUS.addListener(Challenges::tick);
 			NeoForge.EVENT_BUS.addListener(Sweeper::drops);
 			NeoForge.EVENT_BUS.addListener(Sweeper::absorb);
+			NeoForge.EVENT_BUS.addListener(SweeperAttack::finishTick);
+			NeoForge.EVENT_BUS.addListener(SweeperAttack::unload);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::teleport);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::travel);
 			NeoForge.EVENT_BUS.addListener(SpecimenIntake::drops);

@@ -16,7 +16,6 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
@@ -32,6 +31,8 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.control.Stun;
 
@@ -42,11 +43,13 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 	static final DeferredHolder<EntityType<?>, EntityType<Sweeper>> TYPE = TYPES.registerEntityType(
 			"sweeper", Sweeper::new, MobCategory.MONSTER, builder -> builder.sized(0.75F, 1.95F));
 	private static final EntityDataAccessor<Integer> VARIANT = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Integer> ATTACK_STAGE = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
 	private UUID event;
 	private boolean passed;
 	private float biomass;
 	private long lastCombat;
 	private SweeperLeap leap;
+	private SweeperAttack attack;
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
@@ -62,15 +65,26 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 	@Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
 		super.defineSynchedData(builder);
 		builder.define(VARIANT, 0);
+		builder.define(ATTACK_STAGE, 0);
 	}
 
 	int variant() { return getEntityData().get(VARIANT); }
+	int attackStage() { return getEntityData().get(ATTACK_STAGE); }
+	void setAttackStage(int stage) { getEntityData().set(ATTACK_STAGE, stage); }
 	UUID challenge() { return event; }
+
+	static boolean hostile(Sweeper owner, LivingEntity candidate) {
+		if (candidate instanceof Sweeper || candidate instanceof Remains || !owner.canAttack(candidate)
+				|| owner.isAlliedTo(candidate)) return false;
+		if (owner.challenge() != null && candidate != owner.getTarget()) return false;
+		return !CombatRelations.get(owner.level().getServer()).allied(owner.getUUID(), candidate.getUUID());
+	}
 
 	@Override protected void registerGoals() {
 		leap = new SweeperLeap(this);
+		attack = new SweeperAttack(this);
 		goalSelector.addGoal(0, leap);
-		goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2, true));
+		goalSelector.addGoal(1, attack);
 		goalSelector.addGoal(2, new SweeperCleanup(this));
 		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true));
 	}
@@ -99,8 +113,10 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 	}
 
 	@Override public void interruptForStun() {
+		if (attack != null) attack.cancel();
 		for (var goal : goalSelector.getAvailableGoals()) {
-			if (goal.isRunning() && (goal.getGoal() == leap || goal.getGoal() instanceof SweeperCleanup)) goal.stop();
+			if (goal.isRunning() && (goal.getGoal() == leap || goal.getGoal() == attack
+					|| goal.getGoal() instanceof SweeperCleanup)) goal.stop();
 		}
 	}
 
@@ -121,6 +137,7 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 			if (getTarget() == null && !isNoAi() && isAlive() && !leap.flying()) follow(level, run.route());
 		}
 		super.tick();
+		if (attack != null && level() instanceof ServerLevel level) attack.schedule(level);
 	}
 
 	private void follow(ServerLevel level, ChallengeRoute route) {

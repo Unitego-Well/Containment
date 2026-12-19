@@ -8,9 +8,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.phys.Vec3;
-import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
-import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.control.EntityGrabUtil;
 import org.unitego.seedoflight.api.control.Stun;
@@ -49,14 +47,7 @@ final class SweeperLeap extends Goal {
 
 	private boolean valid(LivingEntity candidate) {
 		return candidate != null && candidate.level() == owner.level() && !candidate.isRemoved()
-				&& candidate.isAlive() && !candidate.isSpectator() && hostile(candidate);
-	}
-
-	private boolean hostile(LivingEntity candidate) {
-		if (candidate instanceof Sweeper || candidate instanceof Remains || !owner.canAttack(candidate)
-				|| owner.isAlliedTo(candidate)) return false;
-		if (owner.challenge() != null && candidate != owner.getTarget()) return false;
-		return !CombatRelations.get(owner.level().getServer()).allied(owner.getUUID(), candidate.getUUID());
+				&& candidate.isAlive() && !candidate.isSpectator() && Sweeper.hostile(owner, candidate);
 	}
 
 	@Override public boolean canUse() {
@@ -64,7 +55,7 @@ final class SweeperLeap extends Goal {
 		if (now < nextPathCheck || !owner.onGround() || owner.isNoAi() || ResourceBreaks.preventsCombat(owner)
 				|| EntitySkillCooldownClock.remaining(owner, LEAP) > 0) return false;
 		var candidate = owner.getTarget();
-		if (!valid(candidate) || owner.distanceToSqr(candidate) <= 4) return false;
+		if (!valid(candidate) || SweeperAttack.inRange(owner, candidate)) return false;
 		nextPathCheck = now + 5;
 		if (LeapPath.solve(owner, candidate.position()) == null) return false;
 		target = candidate;
@@ -106,7 +97,7 @@ final class SweeperLeap extends Goal {
 			EntitySkillCooldownClock.set(owner, LEAP, 100);
 			previousFriction = owner.shouldDiscardFriction();
 			owner.setDiscardFriction(true);
-			flight = new ServerHitbox(level, owner, victim -> !contacts.contains(victim.getUUID()) && hostile(victim));
+			flight = new ServerHitbox(level, owner, victim -> !contacts.contains(victim.getUUID()) && Sweeper.hostile(owner, victim));
 			var resistance = owner.getAttribute(Attributes.KNOCKBACK_RESISTANCE);
 			if (resistance != null) resistance.addOrUpdateTransientModifier(new AttributeModifier(RESISTANCE,
 					0.8, AttributeModifier.Operation.ADD_VALUE));
@@ -125,7 +116,7 @@ final class SweeperLeap extends Goal {
 		if (++airborne >= 2 && owner.onGround()) {
 			finishFlight();
 			recovery = 10;
-			try (var landing = new ServerHitbox(level, owner, victim -> recovery > 0 && hostile(victim))) {
+			try (var landing = new ServerHitbox(level, owner, victim -> recovery > 0 && Sweeper.hostile(owner, victim))) {
 				landing.sweep(new Pose(LANDING, owner.position(), Vec3.ZERO), (victim, _) -> land(level, victim));
 			}
 			return;
