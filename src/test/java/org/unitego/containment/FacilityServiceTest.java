@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -27,6 +28,8 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -46,9 +49,12 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.fml.config.IConfigSpec;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.junit.jupiter.api.BeforeEach;
@@ -78,6 +84,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -191,6 +198,63 @@ class FacilityServiceTest {
 	private static ItemStack stack(Item item, int count) {
 		return new ItemStack(Holder.direct(item, COMPONENTS), count);
 	}
+
+	private static <T> void withPenalty(String key, T defaultValue, Consumer<ModConfigSpec.ConfigValue<T>> test) {
+		var spec = ContainmentConfig.SPEC;
+		ModConfigSpec.ConfigValue<T> setting = spec.getValues().get("containment." + key);
+		assertEquals(defaultValue, setting.getDefault());
+		boolean temporary = !spec.isLoaded();
+		if (temporary) {
+			var data = CommentedConfig.inMemory();
+			spec.correct(data);
+			var loaded = mock(IConfigSpec.ILoadedConfig.class);
+			when(loaded.config()).thenReturn(data);
+			spec.acceptConfig(loaded);
+		}
+		var original = setting.get();
+		try {
+			setting.set(defaultValue);
+			test.accept(setting);
+		} finally {
+			if (temporary) spec.acceptConfig(null);
+			else setting.set(original);
+		}
+	}
+
+	@Test void cloneReadsCurrentDeathPenaltyOnlyForBasePointsAndOnlyOnDeath() {
+		assertEquals(0.0, service.deathAttributePenalty());
+		var original = mock(ServerPlayer.class);
+		var previous = new AttributeInstance(CombatAttributes.FORTITUDE, ignored -> {});
+		previous.setBaseValue(22.5);
+		var bonus = new AttributeModifier(Identifier.parse("test:training"), 4, AttributeModifier.Operation.ADD_VALUE);
+		previous.addPermanentModifier(bonus);
+		when(original.getAttribute(CombatAttributes.FORTITUDE)).thenReturn(previous);
+		var copied = new AttributeInstance(CombatAttributes.FORTITUDE, ignored -> {});
+		var health = new AttributeInstance(Attributes.MAX_HEALTH, ignored -> {});
+		when(player.getAttribute(CombatAttributes.FORTITUDE)).thenReturn(copied);
+		when(player.getAttribute(Attributes.MAX_HEALTH)).thenReturn(health);
+		var derived = Identifier.parse("lobecorp:virtue/fortitude");
+		withPenalty("death_attribute_penalty", 0.0, penalty -> {
+			assertFalse(penalty.getSpec().test(-0.01));
+			assertFalse(penalty.getSpec().test(1.01));
+			NeoForge.EVENT_BUS.post(new PlayerEvent.Clone(player, original, true));
+			assertEquals(22.5, copied.getBaseValue());
+			penalty.set(0.25);
+			NeoForge.EVENT_BUS.post(new PlayerEvent.Clone(player, original, true));
+			assertEquals(16.875, copied.getBaseValue());
+			assertEquals(20.875, health.getModifier(derived).amount());
+			penalty.set(1.0);
+			NeoForge.EVENT_BUS.post(new PlayerEvent.Clone(player, original, false));
+			assertEquals(22.5, copied.getBaseValue());
+			assertEquals(26.5, health.getModifier(derived).amount());
+			NeoForge.EVENT_BUS.post(new PlayerEvent.Clone(player, original, true));
+			assertEquals(0, copied.getBaseValue());
+			assertEquals(Set.of(bonus), copied.getPermanentModifiers());
+			assertEquals(4, health.getModifier(derived).amount());
+			assertEquals(22.5, previous.getBaseValue());
+		});
+	}
+
 	@Test void onlyKilledSerializableMobsBecomeRemains() {
 		var mob = mock(Mob.class);
 		when(mob.level()).thenReturn(level);
@@ -656,6 +720,48 @@ class FacilityServiceTest {
 			advance(1);
 			assertTrue(service.status(player, core.facility(), core.link().unit()).isEmpty());
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+		}
+
+		@Test
+		void emergencyButtonReadsCurrentPenaltyOnceAndNeverOverdrawsSettledEnergy() {
+			assertEquals(0, ContainmentConfig.emergencySettledEnergyPenalty());
+			choice(console, 0);
+			var ledger = FacilityLedger.get(server);
+			var facility = core.facility();
+			assertTrue(service.beginShift(player, facility, 12));
+			assertTrue(ledger.convert(worker, facility, 12));
+			assertTrue(service.settleShift(player, facility));
+			withPenalty("emergency_settled_energy_penalty", 0, penalty -> {
+				assertFalse(penalty.getSpec().test(-1));
+				assertTrue(penalty.getSpec().test(Integer.MAX_VALUE));
+				assertTrue(service.beginShift(player, facility, 24));
+				var free = choice(console, 0);
+				free.putString("target", "STOP");
+				click(free);
+				assertEquals(12, service.progress(player, facility, COW).orElseThrow().settledEnergy());
+
+				assertTrue(service.beginShift(player, facility, 24));
+				assertTrue(ledger.convert(worker, facility, 3));
+				assertTrue(ledger.observe(worker, facility, COW));
+				var stop = choice(console, 0);
+				stop.putString("target", "STOP");
+				penalty.set(5);
+				click(stop);
+				click(stop);
+				assertFalse(service.terminateShift(player, facility, 5));
+				var state = service.progress(player, facility, COW).orElseThrow();
+				assertFalse(state.active());
+				assertEquals(0, state.pendingEnergy());
+				assertEquals(7, state.settledEnergy());
+				assertEquals(1, state.researchPoints());
+
+				assertTrue(service.beginShift(player, facility, 24));
+				penalty.set(Integer.MAX_VALUE);
+				var last = choice(console, 0);
+				last.putString("target", "STOP");
+				click(last);
+				assertEquals(0, service.progress(player, facility, COW).orElseThrow().settledEnergy());
+			});
 		}
 
 		@Test

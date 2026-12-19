@@ -15,14 +15,20 @@ final class ContainmentConfig {
 	private static final ModConfigSpec.IntValue MAX_WIDTH = RULES.defineInRange("max_room_width", 15, 1, 32);
 	private static final ModConfigSpec.IntValue MAX_LENGTH = RULES.defineInRange("max_room_length", 15, 1, 32);
 	private static final ModConfigSpec.IntValue MAX_HEIGHT = RULES.defineInRange("max_room_height", 10, 1, 32);
+	private static final ModConfigSpec.DoubleValue DEATH_ATTRIBUTE_PENALTY =
+			RULES.defineInRange("death_attribute_penalty", 0.0, 0.0, 1.0);
+	private static final ModConfigSpec.IntValue EMERGENCY_SETTLED_ENERGY_PENALTY =
+			RULES.defineInRange("emergency_settled_energy_penalty", 0, 0, Integer.MAX_VALUE);
 	static final ModConfigSpec SPEC = RULES.pop().build();
 
-	private static int read(ModConfigSpec.IntValue setting) {
+	private static <T> T read(ModConfigSpec.ConfigValue<T> setting) {
 		return SPEC.isLoaded() ? setting.get() : setting.getDefault();
 	}
 
 	static int facilityCapacity() { return read(FACILITY_CAPACITY); }
 	static int supervisorCapacity() { return read(SUPERVISOR_CAPACITY); }
+	static double deathAttributePenalty() { return read(DEATH_ATTRIBUTE_PENALTY); }
+	static int emergencySettledEnergyPenalty() { return read(EMERGENCY_SETTLED_ENERGY_PENALTY); }
 
 	static int regionWidth() { return read(WILD_REGION_WIDTH); }
 

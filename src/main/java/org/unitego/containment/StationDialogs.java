@@ -257,7 +257,8 @@ final class StationDialogs {
 					report(player, api.settleShift(player, node.facility()))));
 			inputs.add(new Input("target", new TextInput(230, text("confirm"), true, "", 4, Optional.empty())));
 			choices.add(new Choice(text("terminate"), (player, api, node, input) -> "STOP".equals(input)
-					&& report(player, api.terminateShift(player, node.facility(), 0))));
+					&& report(player, api.terminateShift(player, node.facility(),
+							ContainmentConfig.emergencySettledEnergyPenalty()))));
 		}
 
 		private void terminal(ServerPlayer actor, StationNode core, FacilityService service, Progress state, Identifier species) {
