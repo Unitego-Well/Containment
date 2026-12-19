@@ -36,6 +36,7 @@ import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
@@ -201,7 +202,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 
 	boolean damage(ServerLevel world, LivingEntity target, float amount) {
 		var health = CombatResources.resolve(target, Map.of(Channel.EROSION, amount));
-		return health > 0 && target.hurtServer(world, damageSources().mobAttack(this), health);
+		return health > 0 && CombatShields.hurtResolved(world, target, damageSources().mobAttack(this), health);
 	}
 
 	@Override public boolean hurtServer(ServerLevel world, DamageSource source, float amount) {

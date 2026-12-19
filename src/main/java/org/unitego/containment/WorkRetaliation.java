@@ -4,6 +4,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.WorkContext;
 import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
@@ -28,6 +29,6 @@ final class WorkRetaliation {
 
 	private static void hurt(ServerLevel level, LivingEntity worker, LivingEntity subject, WorkRisk risk) {
 		float total = CombatResources.resolve(worker, risk.retaliation());
-		if (total > 0) worker.hurtServer(level, worker.damageSources().mobAttack(subject), total);
+		if (total > 0) CombatShields.hurtResolved(level, worker, worker.damageSources().mobAttack(subject), total);
 	}
 }

@@ -15,6 +15,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import org.unitego.seedoflight.api.combat.CombatResources;
+import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.Comparator;
@@ -172,6 +173,6 @@ final class IncidentBook {
 		if (book == null || !book.retaliate(subject.getUUID(), server.overworld().getGameTime(), rules.swanCooldown())) return;
 		ledger.setDirty();
 		float overflow = CombatResources.resolve(attacker, Map.of(Channel.SPIRIT, rules.swanDamage()));
-		if (overflow > 0) attacker.hurtServer(level, subject.damageSources().indirectMagic(subject, subject), overflow);
+		if (overflow > 0) CombatShields.hurtResolved(level, attacker, subject.damageSources().indirectMagic(subject, subject), overflow);
 	}
 }
