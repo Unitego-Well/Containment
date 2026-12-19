@@ -5,6 +5,8 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -23,6 +25,8 @@ import java.util.Map;
 import java.util.UUID;
 
 final class Challenges extends SavedData {
+	private static final UUID NIL = new UUID(0, 0);
+
 	record Run(UUID owner, UUID facility, long shift, Mode mode, ChallengeRoute route, ChallengeRules rules,
 	           long expires, long next, int spawned) {
 		static final Codec<Run> CODEC = RecordCodecBuilder.create(fields -> fields.group(
@@ -33,8 +37,18 @@ final class Challenges extends SavedData {
 				Codec.intRange(0, 100).fieldOf("spawned").forGetter(Run::spawned)
 		).apply(fields, Run::new));
 
+		private boolean restorable() {
+			if (owner.equals(NIL) || facility.equals(NIL) || shift < 0 || !rules.enabled()) return false;
+			if (spawned < 1 || spawned > rules.quota() * rules.multiplier()) return false;
+			if (expires < rules.duration() || next < rules.reinforceTicks()) return false;
+			long lastWave = next - rules.reinforceTicks();
+			return lastWave >= expires - rules.duration() && lastWave < expires && route.valid();
+		}
+
 		boolean active(FacilityLedger ledger, long now) {
-			return now < expires && (mode != Mode.ORDEAL || ledger.active(owner, facility) && ledger.shiftRevision(facility) == shift);
+			if (now < next - rules.reinforceTicks() || now >= expires || ledger.intake(owner, facility) == null) return false;
+			long revision = ledger.shiftRevision(facility);
+			return mode == Mode.ORDEAL ? shift == revision && ledger.active(owner, facility) : shift <= revision;
 		}
 
 		int remaining() { return Math.max(0, rules.quota() * rules.multiplier() - spawned); }
@@ -45,11 +59,33 @@ final class Challenges extends SavedData {
 		}
 	}
 
+	static final Codec<Challenges> CODEC = CompoundTag.CODEC.xmap(Challenges::load, Challenges::save);
 	private static final SavedDataType<Challenges> TYPE = new SavedDataType<>(Identifier.parse("containment:challenges"),
-			() -> new Challenges(Map.of()), Codec.unboundedMap(UUIDUtil.STRING_CODEC, Run.CODEC).xmap(Challenges::new, data -> data.runs));
+			() -> new Challenges(Map.of()), CODEC);
 	private final Map<UUID, Run> runs;
 
 	Challenges(Map<UUID, Run> runs) { this.runs = new HashMap<>(runs); }
+
+	private static Challenges load(CompoundTag saved) {
+		var runs = new HashMap<UUID, Run>();
+		for (var key : saved.keySet()) {
+			try {
+				var id = UUID.fromString(key);
+				if (id.equals(NIL) || !id.toString().equals(key)) continue;
+				Run.CODEC.parse(NbtOps.INSTANCE, saved.get(key)).result().filter(Run::restorable)
+						.ifPresent(run -> runs.put(id, run));
+			} catch (IllegalArgumentException ignored) {
+				// UUID 和模式解析都可能直接抛异常，逐条隔离，保留其余设施的挑战。
+			}
+		}
+		return new Challenges(runs);
+	}
+
+	private CompoundTag save() {
+		var saved = new CompoundTag();
+		runs.forEach((id, run) -> saved.store(id.toString(), Run.CODEC, run));
+		return saved;
+	}
 
 	static Challenges get(MinecraftServer server) {
 		return server.overworld().getDataStorage().computeIfAbsent(TYPE);

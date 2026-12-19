@@ -13,6 +13,7 @@ import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import java.util.function.Predicate;
 
 record ChallengeRoute(GlobalPos start, BlockPos via, BlockPos end) {
+	private static final int MAX_SEGMENT = 64;
 	static final Codec<ChallengeRoute> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 			GlobalPos.CODEC.fieldOf("start").forGetter(ChallengeRoute::start),
 			BlockPos.CODEC.fieldOf("via").forGetter(ChallengeRoute::via),
@@ -30,13 +31,21 @@ record ChallengeRoute(GlobalPos start, BlockPos via, BlockPos end) {
 		return new ChallengeRoute(start, end, end);
 	}
 
+	boolean valid() {
+		return !start.pos().equals(via) && withinRange(start.pos(), via) && withinRange(via, end);
+	}
+
+	private static boolean withinRange(BlockPos from, BlockPos to) {
+		return from.distSqr(to) <= MAX_SEGMENT * MAX_SEGMENT && from.distManhattan(to) <= MAX_SEGMENT;
+	}
+
 	boolean available(Predicate<BlockPos> check) {
-		return segment(start.pos(), via, check) && (via.equals(end) || segment(via, end, check));
+		return valid() && segment(start.pos(), via, check) && (via.equals(end) || segment(via, end, check));
 	}
 
 	private static boolean segment(BlockPos from, BlockPos to, Predicate<BlockPos> check) {
+		if (!check.test(from)) return false;
 		int steps = from.distManhattan(to);
-		if (steps > 64 || !check.test(from)) return false;
 		var first = Vec3.atCenterOf(from);
 		var last = Vec3.atCenterOf(to);
 		for (int index = 1; index <= steps; index++) {
