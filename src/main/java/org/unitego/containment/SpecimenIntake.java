@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -100,11 +101,16 @@ final class SpecimenIntake {
 		if (!report.isEmpty()) return false;
 		var stack = new ItemStack(FacilityBlocks.EGG.get());
 		var species = node.claim().species();
-		var egg = intake.seal(species, subject.getUUID(), node.version(), output.buildResult());
+		var identity = subject.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElse(subject.getUUID());
+		var egg = intake.seal(species, identity, node.version(), output.buildResult());
 		if (egg == null) return false;
 		stack.set(FacilityBlocks.TOKEN.get(), egg);
 		stack.set(DataComponents.CUSTOM_NAME, StationDialogs.text("egg", species.toString()));
-		node.release(actor, FacilityService.find(server).orElseThrow());
+		if (!node.release(actor, FacilityService.find(server).orElseThrow())) {
+			intake.consume(egg);
+			intake.finish(egg);
+			return false;
+		}
 		subject.discard();
 		actor.getInventory().setItem(slot, stack);
 		actor.getInventory().setChanged();
@@ -137,9 +143,11 @@ final class SpecimenIntake {
 			if (saved != null) {
 				var report = new ProblemReporter.Collector();
 				specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
-				if (!report.isEmpty() || !specimen.getUUID().equals(egg.specimen()) || !specimen.isAlive()) return false;
+				var identity = specimen.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElse(specimen.getUUID());
+				if (!report.isEmpty() || !specimen.isAlive() || !egg.specimen().equals(identity) && !egg.specimen().equals(specimen.getUUID())) return false;
 				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(server).relocationCooldown());
 			}
+			if (saved == null) specimen.getPersistentData().store("containment:specimen", UUIDUtil.CODEC, egg.specimen());
 			placed = spawn(level, node, service, room, specimen, egg.version());
 			if (!placed) return false;
 			intake.finish(egg);
@@ -168,7 +176,10 @@ final class SpecimenIntake {
 			var data = subject.getPersistentData();
 			if (data.getLongOr("containment:version", 0) > node.version()
 					|| data.read("containment:core", StationNode.Link.CODEC).filter(link -> !link.equals(node.link())).isPresent()) return;
-			node.assign(subject, service, node.version());
+			var existing = data.read("containment:specimen", UUIDUtil.CODEC);
+			if (existing.isPresent() && !existing.get().equals(pending.specimen())) return;
+			data.store("containment:specimen", UUIDUtil.CODEC, pending.specimen());
+			if (!node.assign(subject, service, node.version()) && existing.isEmpty()) data.remove("containment:specimen");
 		} else if (occupants.isEmpty()) {
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(species).orElse(null);
 			if (type == null || type == EntityType.PLAYER || type == Employees.TYPE.get() || !type.canSummon()) return;

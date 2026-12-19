@@ -73,6 +73,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -674,12 +676,37 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void fullFacilityRefusesRegistrationBeforeReleasingTheWildClaim() {
+			core.ensureFacility(player, service);
+			var ledger = FacilityLedger.get(server);
+			for (int index = 0; index < ContainmentConfig.facilityCapacity(); index++) {
+				var link = new StationNode.Link(GlobalPos.of(Level.OVERWORLD, new BlockPos(index, 100, 0)), UUID.randomUUID());
+				ledger.occupy(core.facility(), new RoomOccupancy(link, UUID.randomUUID(), UUID.randomUUID(), 1, false));
+			}
+			var wild = WildClaims.get(server);
+			var identity = UUID.randomUUID();
+			var claim = new WildClaims.Claim(core.facility(), COW, specimen.getUUID(), 1, false, 0, Optional.empty(), Optional.empty());
+			assertTrue(wild.insert(identity, claim));
+			long revision = core.version();
+			click(choice(core, 0));
+			assertNull(core.claim());
+			assertEquals(revision, core.version());
+			assertSame(claim, wild.find(identity, 0));
+			assertFalse(specimen.getPersistentData().contains("containment:core"));
+		}
+
+		@Test
 		void relocatedVersionAlwaysAdvancesEvenOnAFreshCore() {
 			assertFalse(core.assign(specimen, service, Long.MAX_VALUE));
+			assertFalse(core.assign(specimen, service, 77));
+			core.ensureFacility(player, service);
 			assertTrue(core.assign(specimen, service, 77));
 			assertEquals(78, core.version());
 			assertEquals(78, specimen.getPersistentData().getLongOr("containment:version", -1));
 			var fresh = place(FacilityBlocks.CORE.get(), new BlockPos(8, 1, 0));
+			fresh.ensureFacility(player, service);
+			assertFalse(fresh.assign(specimen, service, 79));
+			assertTrue(core.release(player, service));
 			assertTrue(fresh.assign(specimen, service, 79));
 			assertEquals(80, fresh.version());
 		}
@@ -746,6 +773,19 @@ class FacilityServiceTest {
 			core.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, coreTag));
 			core.onLoad();
 			assertEquals(17, core.version());
+			var ledger = FacilityLedger.get(server);
+			var occupied = ledger.occupancy(account, unit);
+			assertEquals(specimenId, occupied.specimen());
+			var preIndex = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow().asCompound().orElseThrow();
+			preIndex.getCompoundOrEmpty(account.toString()).remove("rooms");
+			var upgraded = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, preIndex).getOrThrow();
+			assertTrue(upgraded.importAccount(account, worker, legacy, ToolPrograms.current(server), reader));
+			assertNull(upgraded.occupancy(account, unit));
+			assertEquals(1, reader.unloadedRooms(worker, Set.of()));
+			assertEquals(0, reader.unloadedRooms(worker, Set.of(account)));
+			assertTrue(ledger.releaseRoom(account, occupied));
+			assertTrue(reader.importAccount(server, account, worker));
+			assertTrue(ledger.occupancy(account, unit).vacant());
 			assertEquals(2, core.counter());
 			assertEquals(specimen.getUUID(), core.claim().entity());
 			assertEquals(1200, FacilityLedger.get(server).deadline(account, unit));
@@ -768,6 +808,7 @@ class FacilityServiceTest {
 			var moving = new LegacyFacilities(pending).core(server, account, unit, position, specimenId).orElseThrow();
 			assertEquals(specimen.getUUID(), moving.recovery().entity().orElseThrow());
 			assertEquals(2400, moving.recovery().deadline());
+			assertTrue(new LegacyFacilities(pending).rooms(account, worker).isEmpty());
 			assertNull(moving.claim());
 			record.remove("entity");
 			assertTrue(new LegacyFacilities(pending).core(server, account, unit, position, specimenId).isEmpty());
@@ -775,6 +816,7 @@ class FacilityServiceTest {
 			record.putLong("revive_expire_game_time", 1200);
 			var recovering = new LegacyFacilities(pending).core(server, account, unit, position, specimenId).orElseThrow();
 			assertEquals(1200, recovering.recovery().deadline());
+			assertEquals(specimenId, new LegacyFacilities(pending).rooms(account, worker).get(unit).specimen());
 			assertEquals(17, recovering.revision());
 			assertTrue(recovering.recovery().entity().isEmpty());
 			record.store("unit_id", UUIDUtil.CODEC, UUID.randomUUID());
@@ -908,6 +950,7 @@ class FacilityServiceTest {
 			when(level.hasNeighborSignal(DOOR.above(2))).thenReturn(true);
 			assertTrue(room.energized(level));
 			when(specimen.level()).thenReturn(level);
+			core.ensureFacility(player, service);
 			assertTrue(core.register(level, service));
 			assertTrue(ContainmentField.blocks(specimen, Level.OVERWORLD, OUTSIDE));
 			assertFalse(ContainmentField.blocks(specimen, Level.OVERWORLD, INSIDE));
@@ -926,6 +969,7 @@ class FacilityServiceTest {
 			assertEquals(0.3, room.stability(level, 5), 0.001);
 			assertTrue(ObservationWindow.allows(INSIDE.getCenter(), DOOR, Direction.SOUTH));
 			assertFalse(ObservationWindow.allows(OUTSIDE.getCenter(), DOOR, Direction.SOUTH));
+			core.ensureFacility(player, service);
 			assertTrue(core.register(level, service));
 			var risk = new WorkRisk(1, true, Map.of());
 			when(level.hasNeighborSignal(suppressor)).thenReturn(true);

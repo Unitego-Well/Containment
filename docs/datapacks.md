@@ -12,6 +12,8 @@
 
 独立收容读取 `containment-server.toml` 的 `[containment]` 段。`wild_region_width` 默认 256 格，新登记按维度、物种和网格去重，负坐标向下取整。调整宽度时沿用已登记的网格编号。`wild_shell_timeout` 默认 12000 游戏刻，只在生成野外卵壳时计算截止刻。两个值均为正整数。
 
+`facility_capacity` 默认每座设施 24 个名额，`supervisor_capacity` 默认同一主管所有设施合计 48 个。两者均为正整数。收容中、复活中和已出逃的标本占用名额。迁移中的标本、休眠卵和野外卵壳不占名额。调低上限后保留现有绑定，新增标本按新上限检查。旧独立世界缺少全局房间登记的部分，在核心区块加载时逐步补录。旧整合版按已核验的单元和账本身份导入。
+
 房间内部最小尺寸由 `min_room_width`、`min_room_length`、`min_room_height` 指定，默认 5 × 5 × 4。最大尺寸对应 `max_room_width`、`max_room_length`、`max_room_height`，默认 15 × 15 × 10。六个值的范围都是 1 至 32，允许水平旋转，长宽必须按同一朝向同时满足上下限。重新扫描和工作结算会复核尺寸。
 
 ## 工作方案

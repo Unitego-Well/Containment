@@ -43,6 +43,8 @@ final class FacilityLedger extends SavedData {
 		}
 	}
 
+	private static final Codec<Map<UUID, RoomOccupancy>> OCCUPANCY = Codec.unboundedMap(UUIDUtil.STRING_CODEC, RoomOccupancy.CODEC);
+
 	private static final class Account {
 		static final Codec<Account> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				UUIDUtil.CODEC.fieldOf("supervisor").forGetter(account -> account.supervisor),
@@ -56,7 +58,8 @@ final class FacilityLedger extends SavedData {
 				Codec.LONG.optionalFieldOf("shift_revision", 0L).forGetter(account -> account.shiftRevision),
 				Codec.intRange(0, Integer.MAX_VALUE).optionalFieldOf("meltdown_level", 0).forGetter(account -> account.meltdownLevel),
 				Codec.BOOL.optionalFieldOf("ordeal_triggered", false).forGetter(account -> account.ordealTriggered),
-				IncidentBook.CODEC.optionalFieldOf("incidents").forGetter(account -> Optional.of(account.incidents))
+				IncidentBook.CODEC.optionalFieldOf("incidents").forGetter(account -> Optional.of(account.incidents)),
+				OCCUPANCY.optionalFieldOf("rooms", Map.of()).forGetter(account -> account.rooms)
 		).apply(fields, Account::new));
 
 		final UUID supervisor;
@@ -68,13 +71,14 @@ final class FacilityLedger extends SavedData {
 		int meltdownLevel;
 		boolean ordealTriggered;
 		final IncidentBook incidents;
+		final Map<UUID, RoomOccupancy> rooms;
 		long nextMeltdown;
 		final Map<UUID, Long> meltdowns;
 		final Intake intake;
 
 		Account(UUID supervisor, long target, long pending, long settled, Map<Identifier, Research> research,
 		        long nextMeltdown, Map<UUID, Long> meltdowns, Optional<Intake> intake, long revision, int meltdownLevel, boolean triggered,
-		        Optional<IncidentBook> incidents) {
+		        Optional<IncidentBook> incidents, Map<UUID, RoomOccupancy> rooms) {
 			if (target < 0 || pending < 0 || settled < 0 || pending > Long.MAX_VALUE - settled || target == 0 && pending != 0) {
 				throw new IllegalArgumentException("Invalid facility balances");
 			}
@@ -88,6 +92,7 @@ final class FacilityLedger extends SavedData {
 			this.meltdownLevel = meltdownLevel;
 			this.ordealTriggered = triggered;
 			this.incidents = incidents.orElseGet(IncidentBook::new);
+			this.rooms = new HashMap<>(rooms);
 			this.meltdowns = new HashMap<>(meltdowns);
 			this.intake = intake.orElseGet(Intake::new);
 		}
@@ -107,7 +112,7 @@ final class FacilityLedger extends SavedData {
 	static FacilityLedger get(MinecraftServer server) {
 		return server.overworld().getDataStorage().computeIfAbsent(TYPE);
 	}
-	boolean importAccount(UUID id, UUID supervisor, CompoundTag source, ToolPrograms tools) {
+	boolean importAccount(UUID id, UUID supervisor, CompoundTag source, ToolPrograms tools, LegacyFacilities legacy) {
 		if (accounts.containsKey(id)) return owned(supervisor, id) != null;
 		if (source.read("supervisor", UUIDUtil.CODEC).filter(supervisor::equals).isEmpty()) return false;
 		long target = source.getBooleanOr("shift_active", false) ? source.getLongOr("energy_target", -1) : 0;
@@ -134,14 +139,14 @@ final class FacilityLedger extends SavedData {
 		var intake = Intake.readLegacy(source);
 		accounts.put(id, new Account(supervisor, target, pending, settled, entries, source.getLongOr("next_meltdown_game_time", 0),
 				deadlines, Optional.of(intake), 0, Math.max(0, source.getIntOr("meltdown_level", 0)), source.getBooleanOr("ordeal_triggered", false),
-				Optional.of(IncidentBook.legacy(source))));
+				Optional.of(IncidentBook.legacy(source)), legacy.rooms(id, supervisor)));
 		setDirty();
 		return true;
 	}
 
 	UUID create(UUID supervisor) {
 		UUID id = UUID.randomUUID();
-		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false, Optional.empty()));
+		accounts.put(id, new Account(supervisor, 0, 0, 0, Map.of(), 0, Map.of(), Optional.empty(), 0, 0, false, Optional.empty(), Map.of()));
 		setDirty();
 		return id;
 	}
@@ -149,6 +154,108 @@ final class FacilityLedger extends SavedData {
 	private Account owned(UUID supervisor, UUID id) {
 		var account = accounts.get(id);
 		return account != null && account.supervisor.equals(supervisor) ? account : null;
+	}
+
+	RoomOccupancy occupancy(UUID id, UUID unit) {
+		var account = accounts.get(id);
+		return account == null ? null : account.rooms.get(unit);
+	}
+
+	boolean canAdmit(UUID owner, UUID id, RoomOccupancy next, LegacyFacilities legacy) {
+		var account = owned(owner, id);
+		if (account == null || next.vacant()) return false;
+		return accepts(account, next, legacy, true);
+	}
+
+	boolean restoreRoom(UUID owner, UUID id, RoomOccupancy entry) {
+		var account = owned(owner, id);
+		if (account == null || !accepts(account, entry, null, false)) return false;
+		occupy(id, entry);
+		return true;
+	}
+
+	private boolean accepts(Account account, RoomOccupancy next, LegacyFacilities legacy, boolean checkCapacity) {
+		var owner = account.supervisor;
+		long local = 0;
+		long supervised = 0;
+		for (var other : accounts.values()) {
+			for (var current : other.rooms.values()) {
+				if (current.vacant()) continue;
+				if (current.core().unit().equals(next.core().unit())) {
+					if (account != other || !current.core().equals(next.core()) || !current.specimen().equals(next.specimen())
+							|| next.revision() < current.revision()) return false;
+					continue;
+				}
+				if (current.specimen().equals(next.specimen()) || current.entity().equals(next.entity())) return false;
+				if (account == other) local++;
+				if (owner.equals(other.supervisor)) supervised++;
+			}
+		}
+		if (legacy != null) supervised += legacy.unloadedRooms(owner, accounts.keySet());
+		var current = account.rooms.get(next.core().unit());
+		if (current != null) {
+			if (!current.vacant()) return true;
+			if (!current.core().equals(next.core()) || current.revision() >= next.revision()) return false;
+		}
+		return !checkCapacity || local < ContainmentConfig.facilityCapacity() && supervised < ContainmentConfig.supervisorCapacity();
+	}
+
+	void occupy(UUID id, RoomOccupancy next) {
+		var account = accounts.get(id);
+		if (!next.equals(account.rooms.put(next.core().unit(), next))) setDirty();
+	}
+
+	boolean releaseRoom(UUID id, RoomOccupancy expected) {
+		var account = accounts.get(id);
+		if (account == null || expected.vacant()
+				|| !account.rooms.replace(expected.core().unit(), expected, expected.release())) return false;
+		setDirty();
+		return true;
+	}
+
+	private RoomOccupancy roomForEntity(UUID id, UUID specimen, UUID entity) {
+		var account = accounts.get(id);
+		if (account == null) return null;
+		for (var current : account.rooms.values()) {
+			if (!current.vacant() && current.specimen().equals(specimen) && current.entity().equals(entity)) return current;
+		}
+		return null;
+	}
+
+	boolean containsEntity(UUID entity) {
+		for (var account : accounts.values()) {
+			for (var current : account.rooms.values()) {
+				if (!current.vacant() && current.entity().equals(entity)) return true;
+			}
+		}
+		return false;
+	}
+
+	RoomOccupancy retireShell(UUID id, UUID specimen, WildClaims.Claim claim) {
+		var account = accounts.get(id);
+		if (account == null) return null;
+		var previous = roomForEntity(id, specimen, claim.entity());
+		var breach = account.incidents.escaped(claim.entity());
+		boolean escaped = breach != null && breach.specimen().equals(specimen) && breach.species().equals(claim.species());
+		if (previous != null) {
+			// Older independent saves advanced the core revision at escape but left the entity one revision behind.
+			boolean oldEscape = escaped && previous.core().position().equals(breach.core())
+					&& previous.revision() == claim.version() + 1;
+			if (previous.revision() != claim.version() && !oldEscape) return null;
+			return releaseRoom(id, previous) ? previous : null;
+		}
+		if (claim.origin().isPresent()) {
+			var link = claim.origin().get();
+			if (account.rooms.containsKey(link.unit())) return null;
+			var missing = new RoomOccupancy(link, specimen, claim.entity(), claim.version(), false);
+			occupy(id, missing.release());
+			return missing;
+		}
+		if (escaped) {
+			account.incidents.retireUnloaded(claim.entity(), breach, claim.version());
+			setDirty();
+		}
+		return null;
 	}
 
 	Intake intake(UUID supervisor, UUID id) {

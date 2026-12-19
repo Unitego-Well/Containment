@@ -41,24 +41,36 @@ final class IncidentBook {
 		).apply(fields, Breach::new));
 	}
 
+	private record Retired(UUID specimen, GlobalPos core, long revision) {
+		static final Codec<Retired> CODEC = RecordCodecBuilder.create(fields -> fields.group(
+				UUIDUtil.CODEC.fieldOf("specimen").forGetter(Retired::specimen),
+				GlobalPos.CODEC.fieldOf("core").forGetter(Retired::core),
+				Codec.LONG.fieldOf("revision").forGetter(Retired::revision)
+		).apply(fields, Retired::new));
+	}
+
 	private static final Codec<Set<UUID>> WORKERS = UUIDUtil.CODEC.listOf(0, 256).xmap(HashSet::new, List::copyOf);
 	static final Codec<IncidentBook> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Breach.CODEC).fieldOf("escaped").forGetter(book -> book.escaped),
 			UUIDUtil.CODEC.listOf(0, 3).fieldOf("remaining").forGetter(book -> List.copyOf(book.remaining)),
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, WORKERS).fieldOf("blessings").forGetter(book -> book.blessings),
-			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Breach.CODEC).optionalFieldOf("recalls", Map.of()).forGetter(book -> book.recalls)
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Breach.CODEC).optionalFieldOf("recalls", Map.of()).forGetter(book -> book.recalls),
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Retired.CODEC).optionalFieldOf("retired_rooms", Map.of()).forGetter(book -> book.retired)
 	).apply(fields, IncidentBook::new));
 	private final Map<UUID, Breach> escaped;
 	private final Set<UUID> remaining;
 	private final Map<UUID, Set<UUID>> blessings;
 	private final Map<UUID, Breach> recalls;
+	private final Map<UUID, Retired> retired;
 
-	IncidentBook() { this(Map.of(), List.of(), Map.of(), Map.of()); }
-	private IncidentBook(Map<UUID, Breach> escaped, List<UUID> remaining, Map<UUID, Set<UUID>> blessings, Map<UUID, Breach> recalls) {
+	IncidentBook() { this(Map.of(), List.of(), Map.of(), Map.of(), Map.of()); }
+	private IncidentBook(Map<UUID, Breach> escaped, List<UUID> remaining, Map<UUID, Set<UUID>> blessings, Map<UUID, Breach> recalls,
+	                     Map<UUID, Retired> retired) {
 		this.escaped = new HashMap<>(escaped);
 		this.remaining = new HashSet<>(remaining);
 		this.blessings = new HashMap<>(blessings);
 		this.recalls = new HashMap<>(recalls);
+		this.retired = new HashMap<>(retired);
 	}
 
 	static IncidentBook legacy(CompoundTag account) {
@@ -82,6 +94,19 @@ final class IncidentBook {
 			book.remaining.removeAll(event.read("suppressed", UUIDUtil.CODEC.listOf(0, 3)).orElse(List.of()));
 		}
 		return book;
+	}
+
+	Breach escaped(UUID entity) { return escaped.get(entity); }
+
+	void retireUnloaded(UUID entity, Breach breach, long revision) {
+		retired.put(entity, new Retired(breach.specimen(), breach.core(), revision));
+	}
+
+	boolean consumeRetirement(RoomOccupancy entry) {
+		var ending = retired.get(entry.entity());
+		if (ending == null || !ending.core().equals(entry.core().position()) || !ending.specimen().equals(entry.specimen())
+				|| entry.revision() != ending.revision() && entry.revision() != ending.revision() + 1) return false;
+		return retired.remove(entry.entity(), ending);
 	}
 
 	void breach(UUID entity, Breach entry) {

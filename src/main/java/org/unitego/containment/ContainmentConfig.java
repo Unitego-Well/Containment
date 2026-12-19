@@ -7,6 +7,8 @@ final class ContainmentConfig {
 	private static final ModConfigSpec.Builder RULES = new ModConfigSpec.Builder().push("containment");
 	private static final ModConfigSpec.IntValue WILD_REGION_WIDTH = RULES.defineInRange("wild_region_width", 256, 1, Integer.MAX_VALUE);
 	private static final ModConfigSpec.IntValue WILD_SHELL_TIMEOUT = RULES.defineInRange("wild_shell_timeout", 12000, 1, Integer.MAX_VALUE);
+	private static final ModConfigSpec.IntValue FACILITY_CAPACITY = RULES.defineInRange("facility_capacity", 24, 1, Integer.MAX_VALUE);
+	private static final ModConfigSpec.IntValue SUPERVISOR_CAPACITY = RULES.defineInRange("supervisor_capacity", 48, 1, Integer.MAX_VALUE);
 	private static final ModConfigSpec.IntValue MIN_WIDTH = RULES.defineInRange("min_room_width", 5, 1, 32);
 	private static final ModConfigSpec.IntValue MIN_LENGTH = RULES.defineInRange("min_room_length", 5, 1, 32);
 	private static final ModConfigSpec.IntValue MIN_HEIGHT = RULES.defineInRange("min_room_height", 4, 1, 32);
@@ -18,6 +20,9 @@ final class ContainmentConfig {
 	private static int read(ModConfigSpec.IntValue setting) {
 		return SPEC.isLoaded() ? setting.get() : setting.getDefault();
 	}
+
+	static int facilityCapacity() { return read(FACILITY_CAPACITY); }
+	static int supervisorCapacity() { return read(SUPERVISOR_CAPACITY); }
 
 	static int regionWidth() { return read(WILD_REGION_WIDTH); }
 

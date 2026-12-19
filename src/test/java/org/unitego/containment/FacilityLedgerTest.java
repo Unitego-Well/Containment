@@ -140,6 +140,73 @@ class FacilityLedgerTest {
 		assertFalse(restored.suppress(unit));
 	}
 
+	private static RoomOccupancy room(int offset) {
+		var position = GlobalPos.of(offset % 2 == 0 ? Level.OVERWORLD : Level.NETHER, new BlockPos(offset, 64, 0));
+		return new RoomOccupancy(new StationNode.Link(position, UUID.randomUUID()), UUID.randomUUID(), UUID.randomUUID(), 1, false);
+	}
+
+	@Test void admissionCountsOccupiedUnitsAcrossDimensionsAndKeepsStaleReleasesHarmless() {
+		var other = ledger.create(owner);
+		var spare = ledger.create(owner);
+		var neighbor = UUID.randomUUID();
+		var separate = ledger.create(neighbor);
+		var first = room(0);
+		for (int index = 0; index < 48; index++) {
+			var entry = index == 0 ? first : room(index);
+			var account = index < 24 ? facility : other;
+			assertTrue(ledger.canAdmit(owner, account, entry, null));
+			ledger.occupy(account, entry);
+			if (index == 23) assertFalse(ledger.canAdmit(owner, facility, room(49), null));
+		}
+		assertFalse(ledger.canAdmit(owner, spare, room(50), null));
+		assertTrue(ledger.canAdmit(neighbor, separate, room(51), null));
+		assertFalse(ledger.canAdmit(owner, separate, room(52), null));
+		var changed = new RoomOccupancy(first.core(), first.specimen(), UUID.randomUUID(), 2, false);
+		assertTrue(ledger.canAdmit(owner, facility, changed, null));
+		ledger.occupy(facility, changed);
+		assertFalse(ledger.releaseRoom(facility, first));
+		assertFalse(ledger.canAdmit(owner, spare, room(53), null));
+		assertTrue(ledger.releaseRoom(facility, changed));
+		var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertTrue(restored.canAdmit(owner, spare, room(54), null));
+		assertEquals(changed.release(), restored.occupancy(facility, first.core().unit()));
+		assertFalse(restored.canAdmit(owner, facility, first, null));
+	}
+
+	@Test void unloadedBreachRetirementRequiresItsExactIdentityAndSurvivesRestart() {
+		var first = room(0);
+		var escaped = new RoomOccupancy(first.core(), first.specimen(), first.entity(), 2, false);
+		var claim = new WildClaims.Claim(facility, SPECIES, first.entity(), 1, false, 0, Optional.empty(), Optional.empty());
+		var breach = new IncidentBook.Breach(first.specimen(), SPECIES, first.core().position(), 0);
+		ledger.incidents(facility).breach(first.entity(), breach);
+		assertNull(ledger.retireShell(facility, first.specimen(), claim));
+		ledger.suppress(facility, first.entity(), 0);
+		var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		var book = restored.incidents(facility);
+		assertFalse(book.consumeRetirement(new RoomOccupancy(room(1).core(), first.specimen(), first.entity(), 2, false)));
+		assertTrue(book.consumeRetirement(escaped));
+		assertFalse(book.consumeRetirement(escaped));
+		assertTrue(restored.restoreRoom(owner, facility, escaped));
+		assertNull(restored.retireShell(facility, first.specimen(), claim));
+		book.breach(first.entity(), breach);
+		assertEquals(escaped, restored.retireShell(facility, first.specimen(), claim));
+		assertTrue(restored.occupancy(facility, first.core().unit()).vacant());
+	}
+
+	@Test void deferredCoreDeathAndDuplicateRestorationCannotReclaimAnOldUnit() {
+		var first = room(0);
+		var claim = new WildClaims.Claim(facility, SPECIES, first.entity(), 1, false, 0, Optional.empty(), Optional.of(first.core()));
+		assertEquals(first, ledger.retireShell(facility, first.specimen(), claim));
+		assertFalse(ledger.restoreRoom(owner, facility, first));
+		var current = new RoomOccupancy(first.core(), first.specimen(), first.entity(), 3, false);
+		assertTrue(ledger.restoreRoom(owner, facility, current));
+		assertNull(ledger.retireShell(facility, first.specimen(), claim));
+		assertFalse(ledger.restoreRoom(owner, facility, new RoomOccupancy(room(1).core(), first.specimen(), first.entity(), 3, false)));
+		assertEquals(current, ledger.occupancy(facility, first.core().unit()));
+	}
+
 	@Test void roomLimitsAllowRotationButBothBoundsMustMatchOneOrientation() {
 		var defaults = ContainmentConfig.dimensions();
 		assertTrue(defaults.accepts(new AABB(0, 0, 0, 5, 4, 5)));

@@ -102,7 +102,8 @@ public final class WildClaims extends SavedData {
 		if (!Containment.STANDALONE || !server.isSameThread() || !owner.isAlive() || owner.isSpectator()
 				|| server.getPlayerList().getPlayer(owner.getUUID()) != owner || !subject.isAlive() || subject.level() != level
 				|| level.getEntity(subject.getUUID()) != subject || subject.getPersistentData().contains("containment:core")
-				|| FacilityLedger.get(server).intake(owner.getUUID(), facility) == null) return false;
+				|| subject.getPersistentData().contains("containment:issuer") || subject.getPersistentData().getBooleanOr("containment:breached", false)
+				|| FacilityLedger.get(server).intake(owner.getUUID(), facility) == null || FacilityLedger.get(server).containsEntity(subject.getUUID())) return false;
 		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
 		var service = FacilityService.find(server).orElseThrow();
 		if (service.program(type).isEmpty() && service.tool(type).isEmpty()) return false;
@@ -141,20 +142,21 @@ public final class WildClaims extends SavedData {
 			state = get(server);
 		}
 		var entity = subject.getUUID();
-		var specimen = state.entities.get(entity);
-		var claim = state.claims.get(specimen);
-		if (claim == null && !subject.getPersistentData().contains("containment:issuer")) return false;
+		var registered = state.entities.get(entity);
+		var original = state.claims.get(registered);
+		var tag = subject.getPersistentData();
+		var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+		if (original == null && account == null) return false;
 		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
-		if (claim == null) {
-			var tag = subject.getPersistentData();
-			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-			if (account == null) return false;
+		var specimen = registered;
+		var claim = original;
+		if (account != null) {
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);
 			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(entity);
+			if (!specimen.equals(registered) && state.claims.containsKey(specimen)) return false;
 			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", 0), false, 0, Optional.empty(), origin);
-			if (!state.insert(specimen, claim)) return false;
 		}
-		if (claim.shell || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2) return false;
+		if (claim.shell || !claim.species.equals(type) || claim.version < 0 || claim.version >= Long.MAX_VALUE - 2) return false;
 		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
 		if (shell == null) return false;
 		long expiry = claim.region.isPresent() ? ContainmentConfig.shellExpiry(server.overworld().getGameTime()) : 0;
@@ -162,13 +164,27 @@ public final class WildClaims extends SavedData {
 		shell.bind(specimen, next);
 		shell.setPos(subject.position());
 		if (!level.addFreshEntity(shell)) return false;
-		state.remove(specimen, claim);
-		if (!state.insert(specimen, next)) { shell.discard(); state.insert(specimen, claim); return false; }
-		FacilityLedger.get(server).suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
-		claim.origin.ifPresent(link -> {
-			if (link.position().dimension() == level.dimension() && level.isLoaded(link.position().pos())
-					&& level.getBlockEntity(link.position().pos()) instanceof StationNode node && node.link().equals(link)) node.retire(subject);
-		});
+		if (original != null && !state.remove(registered, original)) {
+			shell.discard();
+			return false;
+		}
+		if (!state.insert(specimen, next)) {
+			shell.discard();
+			if (original != null) state.insert(registered, original);
+			return false;
+		}
+		state.setDirty();
+		var ledger = FacilityLedger.get(server);
+		var previous = ledger.retireShell(claim.facility, specimen, claim);
+		ledger.suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
+		if (previous != null) {
+			var link = previous.core();
+			ledger.clearDeadline(claim.facility, link.unit());
+			var origin = server.getLevel(link.position().dimension());
+			if (origin != null && origin.isLoaded(link.position().pos())
+					&& origin.getBlockEntity(link.position().pos()) instanceof StationNode node
+					&& claim.facility.equals(node.facility())) node.retire(previous);
+		}
 		return true;
 	}
 }

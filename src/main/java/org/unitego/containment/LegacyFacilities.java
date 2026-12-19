@@ -66,7 +66,40 @@ final class LegacyFacilities extends SavedData {
 
 	boolean importAccount(MinecraftServer server, UUID facility, UUID owner) {
 		var account = facilities.get(facility);
-		return account != null && FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server));
+		return account != null && FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server), this);
+	}
+
+	Map<UUID, RoomOccupancy> rooms(UUID facility, UUID owner) {
+		var occupied = new HashMap<UUID, RoomOccupancy>();
+		var account = facilities.get(facility);
+		if (account == null || account.read("supervisor", UUIDUtil.CODEC).filter(owner::equals).isEmpty()) return occupied;
+		var conflicts = new HashSet<UUID>();
+		specimens.get(facility).forEach((specimen, record) -> {
+			var state = record.getStringOr("state", "");
+			boolean reviving = "REVIVING".equals(state);
+			if (!reviving && !"CONTAINED".equals(state) && !"BREACHED".equals(state)) return;
+			var unit = record.read("unit_id", UUIDUtil.CODEC).orElse(null);
+			var position = record.read("unit", GlobalPos.CODEC).orElse(null);
+			var binding = unit == null ? null : units.get(unit);
+			long revision = record.getLongOr("claim_version", -1);
+			var entity = record.read("entity", UUIDUtil.CODEC).orElse(reviving ? specimen : null);
+			if (unit == null || binding == null || position == null || entity == null || revision < 0 || revision == Long.MAX_VALUE
+					|| record.read("definition", Identifier.CODEC).isEmpty() || record.getIntOr("qliphoth", -1) < 0
+					|| binding.read("position", GlobalPos.CODEC).filter(position::equals).isEmpty()
+					|| binding.read("facility", UUIDUtil.CODEC).filter(facility::equals).isEmpty()) return;
+			var entry = new RoomOccupancy(new StationNode.Link(position, unit), specimen, entity, revision, false);
+			if (occupied.putIfAbsent(unit, entry) != null) conflicts.add(unit);
+		});
+		conflicts.forEach(occupied::remove);
+		return occupied;
+	}
+
+	long unloadedRooms(UUID owner, Set<UUID> imported) {
+		long total = 0;
+		for (var facility : facilities.keySet()) {
+			if (!imported.contains(facility)) total += rooms(facility, owner).size();
+		}
+		return total;
 	}
 
 	private Map<UUID, CompoundTag> wildSlots() {
@@ -137,13 +170,18 @@ final class LegacyFacilities extends SavedData {
 		return new LegacyFixtures(link, unit);
 	}
 
-	record Recovery(UUID specimen, Identifier species, Optional<UUID> entity, long deadline) {
+	record Recovery(UUID specimen, Identifier species, Optional<UUID> entity, long deadline, boolean relocating) {
+		Recovery(UUID specimen, Identifier species, Optional<UUID> entity, long deadline) {
+			this(specimen, species, entity, deadline, entity.isPresent());
+		}
 		static final Codec<Recovery> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				UUIDUtil.CODEC.fieldOf("specimen").forGetter(Recovery::specimen),
 				Identifier.CODEC.fieldOf("species").forGetter(Recovery::species),
 				UUIDUtil.CODEC.optionalFieldOf("entity").forGetter(Recovery::entity),
-				Codec.LONG.fieldOf("deadline").forGetter(Recovery::deadline)
-		).apply(fields, Recovery::new));
+				Codec.LONG.fieldOf("deadline").forGetter(Recovery::deadline),
+				Codec.BOOL.optionalFieldOf("relocating").forGetter(value -> Optional.of(value.relocating()))
+		).apply(fields, (specimen, species, entity, deadline, relocating) ->
+				new Recovery(specimen, species, entity, deadline, relocating.orElse(entity.isPresent()))));
 	}
 
 	record Core(UUID owner, StationNode.Claim claim, long revision, int counter, long cooldown, UUID breached, Recovery recovery) {}
@@ -177,7 +215,7 @@ final class LegacyFacilities extends SavedData {
 				long deadline = subject.getLongOr(relocating ? "migration_expire_game_time" : "revive_expire_game_time", 0);
 				if (deadline < 0 || relocating && entity == null || version >= Long.MAX_VALUE - 1
 						|| subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
-				recovery = new Recovery(specimenId, species, Optional.ofNullable(entity), deadline);
+				recovery = new Recovery(specimenId, species, Optional.ofNullable(entity), deadline, relocating);
 			} else if ("DORMANT_EGG".equals(state) || "WILD_EGG_SHELL".equals(state)) {
 				if (subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
 			} else if (entity == null) return Optional.empty();
@@ -185,7 +223,7 @@ final class LegacyFacilities extends SavedData {
 			else if ("CONTAINED".equals(state)) claim = new StationNode.Claim(entity, species);
 			else return Optional.empty();
 		}
-		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server))
+		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server), this)
 				? Optional.of(new Core(owner, claim, version, counter, cooldown, breached, recovery)) : Optional.empty();
 	}
 

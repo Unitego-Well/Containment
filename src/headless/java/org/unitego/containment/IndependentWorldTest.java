@@ -104,9 +104,10 @@ class IndependentWorldTest {
 			checkWarp(server);
 			checkViolet(server);
 			checkShieldPools(level);
+			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
+			// The persistence subject would otherwise be inside the Queen's five-block spin radius.
 			var cow = prepareSubject(level);
 			checkDrops(level, cow);
-			if (ModList.get().isLoaded("ego_abnormalities")) checkQueen(server);
 			subject = cow.getUUID();
 			var snapshot = Remains.capture(level, cow);
 			assertEquals(cow.getMaxHealth(), snapshot.getMaxHealth());
@@ -140,6 +141,7 @@ class IndependentWorldTest {
 			archive = startArchive(server, player, facility);
 			delivered = checkPendingDeliveries(server, profile.id());
 			server.tick(5);
+			assertEquals(6F, CombatShields.remaining(cow, Channel.PHYSICS));
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
 		try (var server = HeadlessTestServer.start(directory)) {
@@ -149,6 +151,10 @@ class IndependentWorldTest {
 			var core = assertInstanceOf(StationNode.class, server.overworld().getBlockEntity(CORE));
 			assertEquals(facility, core.facility());
 			assertEquals(profile.id(), core.owner());
+			if (ModList.get().isLoaded("ego_abnormalities")) {
+				assertTrue(FacilityLedger.get(server).occupancy(facility, core.link().unit()).vacant());
+				assertNull(core.claim());
+			}
 			var progress = service.progress(server.createPlayer(profile), facility, SPECIES).orElseThrow();
 			assertTrue(progress.active());
 			assertEquals(30, progress.target());
@@ -258,6 +264,10 @@ class IndependentWorldTest {
 		doctor.setPos(player.position().add(2, 0, 0));
 		assertTrue(level.addFreshEntity(doctor));
 		assertTrue(core.assign(doctor, service, 0));
+		var ledger = FacilityLedger.get(level.getServer());
+		var first = ledger.occupancy(core.facility(), core.link().unit());
+		assertEquals(doctor.getUUID(), first.specimen());
+		assertFalse(WildClaims.reserve(player, core.facility(), doctor));
 		long version = core.version();
 		for (int index = 0; index < 11; index++) {
 			var worker = UUID.randomUUID();
@@ -271,7 +281,12 @@ class IndependentWorldTest {
 		assertTrue(doctor.isRemoved());
 		var replacement = assertInstanceOf(Mob.class, level.getEntity(core.claim().entity()));
 		assertEquals(doctor.getUUID(), replacement.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElseThrow());
+		var transformed = ledger.occupancy(core.facility(), core.link().unit());
+		assertEquals(first.specimen(), transformed.specimen());
+		assertEquals(replacement.getUUID(), transformed.entity());
+		assertFalse(ledger.releaseRoom(core.facility(), first));
 		assertTrue(core.release(player, service));
+		assertEquals(transformed.release(), ledger.occupancy(core.facility(), core.link().unit()));
 		replacement.discard();
 	}
 
