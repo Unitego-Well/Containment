@@ -170,5 +170,7 @@
   "containment.configuration.enable_meltdown_ordeals": "Enable meltdown ordeals",
   "containment.configuration.enable_meltdown_ordeals.tooltip": "Allow an ordeal when the meltdown threshold is reached.",
   "containment.configuration.ordeal_meltdown_threshold": "Ordeal threshold",
-  "containment.configuration.ordeal_meltdown_threshold.tooltip": "Meltdown rounds required to trigger an ordeal."
+  "containment.configuration.ordeal_meltdown_threshold.tooltip": "Meltdown rounds required to trigger an ordeal.",
+  "containment.configuration.auto_recontain": "Automatic recontainment",
+  "containment.configuration.auto_recontain.tooltip": "Revive a suppressed escapee at its original core, or drop a dormant egg at the death site if the core is gone."
 }

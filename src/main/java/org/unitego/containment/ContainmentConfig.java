@@ -26,6 +26,7 @@ final class ContainmentConfig {
 	private static final ModConfigSpec.IntValue EXTRACTION_COST = RULES.defineInRange("extraction_cost", 30, 0, Integer.MAX_VALUE);
 	private static final ModConfigSpec.BooleanValue ENABLE_MELTDOWN_ORDEALS = RULES.define("enable_meltdown_ordeals", false);
 	private static final ModConfigSpec.IntValue ORDEAL_MELTDOWN_THRESHOLD = RULES.defineInRange("ordeal_meltdown_threshold", 3, 1, Integer.MAX_VALUE);
+	private static final ModConfigSpec.BooleanValue AUTO_RECONTAIN = RULES.define("auto_recontain", false);
 	static final ModConfigSpec SPEC = RULES.pop().build();
 
 	private static <T> T read(ModConfigSpec.ConfigValue<T> setting) {
@@ -43,6 +44,7 @@ final class ContainmentConfig {
 	static int extractionCost() { return read(EXTRACTION_COST); }
 	static boolean meltdownOrdeals() { return read(ENABLE_MELTDOWN_ORDEALS); }
 	static int ordealThreshold() { return read(ORDEAL_MELTDOWN_THRESHOLD); }
+	static boolean autoRecontain() { return read(AUTO_RECONTAIN); }
 
 	static int regionWidth() { return read(WILD_REGION_WIDTH); }
 

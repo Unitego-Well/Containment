@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.UUID;
 
 final class IncidentBook {
+	static final int REVIVAL_TICKS = 200;
 	static final Identifier DOCTOR = Identifier.parse("lobecorp:plague_doctor");
 	static final Identifier WHITE_NIGHT = Identifier.parse("lobecorp:whitenight");
 	static final Identifier APOCALYPSE = Identifier.parse("lobecorp:apocalypse_bird");
@@ -143,6 +144,10 @@ final class IncidentBook {
 		cancel();
 		escaped.forEach((entity, record) -> recalls.put(entity, record.withCooldown(deadline)));
 		escaped.clear();
+	}
+
+	void scheduleRevival(UUID entity, long deadline) {
+		recalls.put(entity, escaped.get(entity).withCooldown(deadline));
 	}
 
 	Breach recall(UUID entity, GlobalPos core) {

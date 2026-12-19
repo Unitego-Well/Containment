@@ -75,7 +75,7 @@ final class StandaloneFacilities implements FacilityService {
 		var ledger = FacilityLedger.get(server);
 		if (!ledger.terminate(supervisor.getUUID(), facility, balancePenalty)) return false;
 		var incidents = ledger.incidents(facility);
-		incidents.recallAll(server.overworld().getGameTime() + 200);
+		incidents.recallAll(server.overworld().getGameTime() + IncidentBook.REVIVAL_TICKS);
 		ledger.recallRemoved(server, facility);
 		incidents.purgeLoaded(server, facility);
 		WorkPrograms.current(server).queue.cancelFacility(facility);

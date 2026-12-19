@@ -21,4 +21,6 @@ record RoomOccupancy(StationNode.Link core, UUID specimen, UUID entity, long rev
 	}
 
 	RoomOccupancy release() { return new RoomOccupancy(core, specimen, entity, revision, true); }
+
+	RoomOccupancy reviving() { return new RoomOccupancy(core, specimen, specimen, revision + 1, false); }
 }

@@ -161,7 +161,7 @@ final class StationNode extends BlockEntity {
 			} else if (!ledger.restoreRoom(owner, facility, entry)) {
 				clearOccupant();
 			}
-		} else if (!known.equals(entry)) {
+		} else if (!known.equals(entry) && !applyRecall(ledger)) {
 			clearOccupant();
 		}
 	}
@@ -391,23 +391,29 @@ final class StationNode extends BlockEntity {
 		}
 	}
 
+	boolean applyRecall(FacilityLedger ledger) {
+		if (breached == null || claim != null || recovery != null || ledger.intake(owner, facility) == null) return false;
+		var book = ledger.incidents(facility);
+		var recall = book.recall(breached, link().position());
+		var current = occupancy();
+		if (recall == null || current == null || !recall.matches(current)) return false;
+		var known = ledger.occupancy(facility, unit);
+		// Suppression advances the room immediately, even when the core itself is unloaded.
+		if (!current.equals(known) && (version >= Long.MAX_VALUE - 2 || !current.reviving().equals(known))) return false;
+		version = known.revision();
+		recovery = new LegacyFacilities.Recovery(recall.specimen(), recall.species(), Optional.empty(), recall.cooldown());
+		breached = null;
+		ledger.occupy(facility, occupancy());
+		alarm = false;
+		setChanged();
+		return true;
+	}
+
 	void tickCore() {
 		if (facility == null || owner == null || version < 0 || unit.equals(Link.UNVERIFIED)
 				|| !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var server = world.getServer();
-		if (breached != null && claim == null && recovery == null) {
-			var ledger = FacilityLedger.get(server);
-			var book = ledger.incidents(facility);
-			var recall = book == null ? null : book.recall(breached, link().position());
-			var current = occupancy();
-			if (recall != null && current != null && recall.matches(current) && current.equals(ledger.occupancy(facility, unit))) {
-				recovery = new LegacyFacilities.Recovery(recall.specimen(), recall.species(), Optional.empty(), recall.cooldown());
-				breached = null;
-				ledger.occupy(facility, occupancy());
-				alarm = false;
-				setChanged();
-			}
-		}
+		if (breached != null) applyRecall(FacilityLedger.get(server));
 		if (restoreFixtures) {
 			if (fixtures == null) {
 				var source = LegacyFacilities.read(server);
@@ -480,6 +486,7 @@ final class StationNode extends BlockEntity {
 				|| !recovery.specimen().equals(specimenId))) return;
 		var server = world.getServer();
 		var ledger = FacilityLedger.get(server);
+		if (breached != null) applyRecall(ledger);
 		var previous = occupancy();
 		var species = claim != null ? claim.species() : recovery == null ? null : recovery.species();
 		boolean hasEntity = claim != null || recovery != null && recovery.entity().isPresent();

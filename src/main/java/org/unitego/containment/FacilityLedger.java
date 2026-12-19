@@ -2,6 +2,7 @@ package org.unitego.containment;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -242,8 +243,8 @@ final class FacilityLedger extends SavedData {
 				var recall = account.incidents.recall(expected.entity(), core.position());
 				var breach = recall == null ? account.incidents.escaped(expected.entity()) : recall;
 				if (breach == null || !breach.matches(expected)) return false;
-				if (recall != null && !recover(world, account, id, expected, recall.species(), false)) return false;
-			} else if (!recover(world, account, id, expected, species, hasEntity)) return false;
+				if (recall != null && !recover(world, account, id, expected, recall.species(), false, core.position())) return false;
+			} else if (!recover(world, account, id, expected, species, hasEntity, core.position())) return false;
 		}
 		account.recovery.close(core);
 		account.incidents.cancel();
@@ -253,7 +254,8 @@ final class FacilityLedger extends SavedData {
 		return true;
 	}
 
-	private boolean recover(ServerLevel world, Account account, UUID id, RoomOccupancy room, Identifier species, boolean hasEntity) {
+	private boolean recover(ServerLevel world, Account account, UUID id, RoomOccupancy room, Identifier species,
+	                        boolean hasEntity, GlobalPos destination) {
 		var server = world.getServer();
 		if (room.revision() >= Long.MAX_VALUE - 2 || account.recovery.pending(room.specimen())
 				|| WildClaims.get(server).find(room.specimen(), server.overworld().getGameTime()) != null) return false;
@@ -264,7 +266,7 @@ final class FacilityLedger extends SavedData {
 		Runnable commit = () -> {
 			releaseRoom(id, room);
 			account.intake.recover(egg);
-			account.recovery.queue(id, account.supervisor, room.core().position(), egg);
+			account.recovery.queue(id, account.supervisor, destination, egg);
 		};
 		if (hasEntity) return account.recovery.depart(world, id, new CoreRecovery.Departure(room, species, true), commit);
 		commit.run();
@@ -277,9 +279,39 @@ final class FacilityLedger extends SavedData {
 			if (room.vacant() || !account.recovery.removed(room.core())) continue;
 			var recall = account.incidents.recall(room.entity(), room.core().position());
 			if (recall != null && recall.matches(room)) {
-				recover(server.overworld(), account, id, room, recall.species(), false);
+				recover(server.overworld(), account, id, room, recall.species(), false, room.core().position());
 			}
 		}
+	}
+
+	boolean recallBreached(ServerLevel level, UUID specimen, WildClaims.Claim claim, GlobalPos death) {
+		if (claim.origin().isPresent() || !canShell(specimen, claim)) return false;
+		var id = claim.facility();
+		var account = accounts.get(id);
+		var room = roomForEntity(id, specimen, claim.entity());
+		if (room == null || !room.equals(account.rooms.get(room.core().unit()))
+				|| room.revision() >= Long.MAX_VALUE - 2 || account.recovery.pending(specimen)) return false;
+		var server = level.getServer();
+		var core = room.core();
+		boolean removed = account.recovery.removed(core);
+		if (removed) {
+			if (!recover(level, account, id, room, claim.species(), false, death)) return false;
+		} else {
+			long now = server.overworld().getGameTime();
+			if (account.recovery.closed(core.unit()) || now > Long.MAX_VALUE - IncidentBook.REVIVAL_TICKS) return false;
+			account.incidents.scheduleRevival(claim.entity(), now + IncidentBook.REVIVAL_TICKS);
+			occupy(id, room.reviving());
+		}
+		clearDeadline(id, core.unit());
+		suppress(id, claim.entity(), FacilitySettings.get(server).incidents().birdResearch());
+		if (removed) {
+			account.recovery.deliver(server, id, account.supervisor, this);
+		} else {
+			var origin = server.getLevel(core.position().dimension());
+			var node = origin == null ? null : core.resolve(origin, account.supervisor);
+			if (node != null && id.equals(node.facility())) node.applyRecall(this);
+		}
+		return true;
 	}
 
 	void deliverRecoveries(MinecraftServer server) {
@@ -320,6 +352,19 @@ final class FacilityLedger extends SavedData {
 			}
 		}
 		return false;
+	}
+
+	WildClaims.Claim legacyBreach(UUID specimen, UUID entity, Identifier species) {
+		WildClaims.Claim found = null;
+		for (var entry : accounts.entrySet()) {
+			var breach = entry.getValue().incidents.escaped(entity);
+			if (breach == null) continue;
+			if (found != null || breach.revision() < 0 || !specimen.equals(breach.specimen())
+					|| !species.equals(breach.species())) return null;
+			found = new WildClaims.Claim(entry.getKey(), species, entity, breach.revision(), false, 0,
+					Optional.empty(), Optional.empty());
+		}
+		return found;
 	}
 
 	boolean canShell(UUID specimen, WildClaims.Claim claim) {

@@ -28,6 +28,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public final class WildClaims extends SavedData {
+	private static final String SUPPRESSED = "containment:suppressed";
+
 	record Region(ResourceKey<Level> dimension, int gridX, int gridZ, Identifier species) {
 		static final Codec<Region> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				ResourceKey.codec(Registries.DIMENSION).fieldOf("dimension").forGetter(Region::dimension),
@@ -132,70 +134,108 @@ public final class WildClaims extends SavedData {
 	static void removed(EntityLeaveLevelEvent event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
 				|| subject.getRemovalReason() != Entity.RemovalReason.KILLED) return;
-		if (!shell(level, subject) && subject instanceof Mob mob && mob.getEncodeId() != null) {
+		if (subject.getPersistentData().getBooleanOr(SUPPRESSED, false)) return;
+		if (!confirmDeath(level, subject) && subject instanceof Mob mob && mob.getEncodeId() != null) {
 			var remains = Remains.capture(level, mob);
 			if (mob instanceof Sweeper sweeper && sweeper.challenge() != null) remains.expireAt(level.getGameTime() + 200);
 			level.addFreshEntity(remains);
 		}
 	}
 
-	private static boolean shell(ServerLevel level, LivingEntity subject) {
-		var server = level.getServer();
-		var state = server.overworld().getDataStorage().get(TYPE);
-		if (state == null) {
-			if (!subject.getPersistentData().contains("containment:issuer") && LegacyFacilities.read(server) == null) return false;
-			state = get(server);
-		}
+	private record Death(UUID specimen, Claim claim, boolean wild) {
+		boolean breached() { return !wild && claim.origin.isEmpty(); }
+	}
+
+	private Death resolveDeath(MinecraftServer server, LivingEntity subject, FacilityLedger ledger) {
 		var entity = subject.getUUID();
-		var registered = state.entities.get(entity);
-		var original = state.claims.get(registered);
 		var tag = subject.getPersistentData();
-		var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-		if (original == null && account == null) return false;
+		var registered = entities.get(entity);
 		var type = SpecimenIdentity.resolve(subject).orElse(null);
-		if (type == null) return false;
-		var ledger = FacilityLedger.get(server);
-		var specimen = registered;
-		var claim = original;
-		if (account != null) {
+		if (type == null) return null;
+		if (registered != null) {
+			var wild = claims.get(registered);
+			if (tag.contains("containment:issuer") || wild == null || wild.shell || !wild.species.equals(type)
+					|| !CoreRecovery.matchesLegacyMarker(tag, registered) || wild.version >= Long.MAX_VALUE - 2) return null;
+			return new Death(registered, wild, true);
+		}
+		UUID specimen;
+		Claim claim;
+		if (tag.contains("containment:issuer")) {
+			var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);
 			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(null);
-			if (specimen == null || original != null || state.claims.containsKey(specimen)
-					|| origin.isPresent() == tag.getBooleanOr("containment:breached", false)) return false;
+			if (account == null || specimen == null || tag.contains("containment:core") != origin.isPresent()
+					|| origin.isPresent() == tag.getBooleanOr("containment:breached", false)) return null;
+			if (!CoreRecovery.matchesLegacyMarker(tag, specimen)) return null;
 			if (origin.isPresent()) {
 				var link = origin.get();
 				var world = server.getLevel(link.position().dimension());
-				if (world != null && world.isLoaded(link.position().pos()) && world.getBlockEntity(link.position().pos()) instanceof StationNode node
-						&& node.link().equals(link) && (node.claim() == null || !node.claim().matches(subject))) return false;
+				if (world != null && world.isLoaded(link.position().pos())
+						&& world.getBlockEntity(link.position().pos()) instanceof StationNode node
+						&& node.link().equals(link) && (node.claim() == null || !node.claim().matches(subject))) return null;
 			}
 			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", -1), false, 0, Optional.empty(), origin);
-			if (!ledger.canShell(specimen, claim)) return false;
+		} else {
+			specimen = tag.read(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC).orElse(null);
+			if (specimen == null || !CoreRecovery.legacy(tag, specimen)) return null;
+			claim = ledger.legacyBreach(specimen, entity, type);
 		}
-		if (claim.shell || !claim.species.equals(type) || !CoreRecovery.matchesLegacyMarker(tag, specimen)
-				|| claim.version < 0 || claim.version >= Long.MAX_VALUE - 2) return false;
+		if (claim == null || !claim.species.equals(type) || claim.version >= Long.MAX_VALUE - 2 || claims.containsKey(specimen)
+				|| !ledger.canShell(specimen, claim)) return null;
+		return new Death(specimen, claim, false);
+	}
+
+	static boolean canReward(ServerLevel level, LivingEntity subject) {
+		var server = level.getServer();
+		var death = get(server).resolveDeath(server, subject, FacilityLedger.get(server));
+		return death != null && death.breached();
+	}
+
+	private static boolean confirmDeath(ServerLevel level, LivingEntity subject) {
+		var server = level.getServer();
+		var tag = subject.getPersistentData();
+		boolean managed = tag.contains("containment:issuer") || tag.contains(CoreRecovery.LEGACY_SPECIMEN);
+		var state = server.overworld().getDataStorage().get(TYPE);
+		if (state == null) {
+			if (!managed && LegacyFacilities.read(server) == null) return false;
+			state = get(server);
+		}
+		if (!managed && !state.entities.containsKey(subject.getUUID())) return false;
+		var ledger = FacilityLedger.get(server);
+		var death = state.resolveDeath(server, subject, ledger);
+		if (death == null) return false;
+		boolean recalled = death.breached() && ContainmentConfig.autoRecontain()
+				&& ledger.recallBreached(level, death.specimen, death.claim, GlobalPos.of(level.dimension(), subject.blockPosition()));
+		if (!recalled && !state.shell(level, subject, ledger, death)) return false;
+		tag.putBoolean(SUPPRESSED, true);
+		if (death.breached()) SpecimenIntake.rewardSuppression(level, subject);
+		return true;
+	}
+
+	private boolean shell(ServerLevel level, LivingEntity subject, FacilityLedger ledger, Death death) {
+		var server = level.getServer();
+		var specimen = death.specimen;
+		var claim = death.claim;
 		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
 		if (shell == null) return false;
 		long expiry = claim.region.isPresent() ? ContainmentConfig.shellExpiry(server.overworld().getGameTime()) : 0;
-		var next = new Claim(claim.facility, type, shell.getUUID(), claim.version + 1, true, expiry, claim.region, claim.origin);
+		var next = new Claim(claim.facility, claim.species, shell.getUUID(), claim.version + 1, true, expiry, claim.region, claim.origin);
 		shell.bind(specimen, next);
 		shell.setPos(subject.position());
 		if (!level.addFreshEntity(shell)) return false;
-		if (!SpecimenIdentity.matches(subject, claim.species) || account != null && !ledger.canShell(specimen, claim)) {
+		if (!SpecimenIdentity.matches(subject, claim.species) || !CoreRecovery.matchesLegacyMarker(subject.getPersistentData(), specimen)
+				|| (death.wild ? !remove(specimen, claim) : !ledger.canShell(specimen, claim))) {
 			shell.discard();
 			return false;
 		}
-		if (original != null && !state.remove(registered, original)) {
+		if (!insert(specimen, next)) {
 			shell.discard();
+			if (death.wild) insert(specimen, claim);
 			return false;
 		}
-		if (!state.insert(specimen, next)) {
-			shell.discard();
-			if (original != null) state.insert(registered, original);
-			return false;
-		}
-		state.setDirty();
+		setDirty();
 		var previous = ledger.retireShell(claim.facility, specimen, claim);
-		ledger.suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
+		ledger.suppress(claim.facility, claim.entity, FacilitySettings.get(server).incidents().birdResearch());
 		if (previous != null) {
 			var link = previous.core();
 			ledger.clearDeadline(claim.facility, link.unit());

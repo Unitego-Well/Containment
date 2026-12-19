@@ -201,7 +201,7 @@ class FacilityServiceTest {
 		return new ItemStack(Holder.direct(item, COMPONENTS), count);
 	}
 
-	private static <T> void withPenalty(String key, T defaultValue, Consumer<ModConfigSpec.ConfigValue<T>> test) {
+	static <T> void withSetting(String key, T defaultValue, Consumer<ModConfigSpec.ConfigValue<T>> test) {
 		try (var config = new ServerConfigScope()) {
 			test.accept(config.setting(key, defaultValue));
 		}
@@ -220,7 +220,7 @@ class FacilityServiceTest {
 		when(player.getAttribute(CombatAttributes.FORTITUDE)).thenReturn(copied);
 		when(player.getAttribute(Attributes.MAX_HEALTH)).thenReturn(health);
 		var derived = Identifier.parse("lobecorp:virtue/fortitude");
-		withPenalty("death_attribute_penalty", 0.0, penalty -> {
+		withSetting("death_attribute_penalty", 0.0, penalty -> {
 			assertFalse(penalty.getSpec().test(-0.01));
 			assertFalse(penalty.getSpec().test(1.01));
 			NeoForge.EVENT_BUS.post(new PlayerEvent.Clone(player, original, true));
@@ -1016,7 +1016,7 @@ class FacilityServiceTest {
 			assertTrue(service.beginShift(player, facility, 12));
 			assertTrue(ledger.convert(worker, facility, 12));
 			assertTrue(service.settleShift(player, facility));
-			withPenalty("emergency_settled_energy_penalty", 0, penalty -> {
+			withSetting("emergency_settled_energy_penalty", 0, penalty -> {
 				assertFalse(penalty.getSpec().test(-1));
 				assertTrue(penalty.getSpec().test(Integer.MAX_VALUE));
 				assertTrue(service.beginShift(player, facility, 24));

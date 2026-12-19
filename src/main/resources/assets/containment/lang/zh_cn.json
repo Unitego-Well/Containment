@@ -170,5 +170,7 @@
   "containment.configuration.enable_meltdown_ordeals": "启用融毁考验",
   "containment.configuration.enable_meltdown_ordeals.tooltip": "融毁达到指定轮次时允许触发考验。",
   "containment.configuration.ordeal_meltdown_threshold": "考验触发轮次",
-  "containment.configuration.ordeal_meltdown_threshold.tooltip": "触发考验所需的融毁轮次。"
+  "containment.configuration.ordeal_meltdown_threshold.tooltip": "触发考验所需的融毁轮次。",
+  "containment.configuration.auto_recontain": "镇压后自动回收",
+  "containment.configuration.auto_recontain.tooltip": "镇压出逃标本后在有效原核心中等待复活。原核心失效时在死亡位置掉落休眠卵。"
 }

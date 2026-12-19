@@ -4,31 +4,42 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedConstruction;
 import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.SpecimenIdentity;
@@ -36,6 +47,8 @@ import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +60,7 @@ import static org.mockito.Mockito.*;
 
 class CoreRecoveryTest {
 	private static final BlockPos POS = new BlockPos(12, 70, 8);
+	private static final BlockPos DEATH = new BlockPos(-34, 57, 81);
 	private static final Identifier SPECIES = Identifier.parse("minecraft:zombie");
 	private static final WorkRisk RISK = new WorkRisk(1, true, Map.of(), 1);
 	private final UUID owner = UUID.randomUUID();
@@ -56,8 +70,9 @@ class CoreRecoveryTest {
 	private final ServerLevel world = mock(ServerLevel.class);
 	private final ServerLevel other = mock(ServerLevel.class);
 	private final ServerPlayer player = mock(ServerPlayer.class);
-	private final LivingEntity subject = mock(LivingEntity.class);
+	private final Mob subject = mock(Mob.class);
 	private final CompoundTag data = new CompoundTag();
+	private final FacilitySettings settings = new FacilitySettings();
 	private FacilityLedger ledger = new FacilityLedger();
 	private FacilityService service;
 	private StationNode core;
@@ -72,7 +87,7 @@ class CoreRecoveryTest {
 		programs.apply(Map.of(SPECIES, new WorkProgram(1, Map.of(Identifier.parse("example:work"), 1D), List.of(), 1, 1, true, RISK)), null, null);
 		doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
 		doReturn(new ToolPrograms(id -> Optional.empty())).when(managers).getListener(ToolPrograms.KEY);
-		doReturn(new FacilitySettings()).when(managers).getListener(FacilitySettings.KEY);
+		doReturn(settings).when(managers).getListener(FacilitySettings.KEY);
 		doAnswer(call -> ledger).when(storage).computeIfAbsent(any());
 		doReturn(new WildClaims(Map.of())).when(storage).get(WildClaims.TYPE);
 		doReturn(new MinecraftServer.ReloadableResources(null, managers)).when(server).getServerResources();
@@ -124,6 +139,56 @@ class CoreRecoveryTest {
 	private void tick() { StandaloneFacilities.tick(new ServerTickEvent.Post(() -> true, server)); }
 	private Intake intake() { return ledger.intake(owner, facility); }
 	private RoomOccupancy current() { return ledger.occupancy(facility, room.core().unit()); }
+
+	private void escape() {
+		assertTrue(core.decreaseCounter(subject, RISK, mock(FacilityRoom.class)));
+		assertEquals(42, current().revision());
+		when(subject.level()).thenReturn(other);
+		when(subject.blockPosition()).thenReturn(DEATH);
+		when(subject.position()).thenReturn(Vec3.atCenterOf(DEATH));
+		when(subject.getEncodeId()).thenReturn(SPECIES.toString());
+		when(world.getEntity(entity)).thenReturn(null);
+		when(world.getGameTime()).thenReturn(530L);
+		when(other.getGameTime()).thenReturn(9000L);
+		when(other.enabledFeatures()).thenReturn(FeatureFlags.DEFAULT_FLAGS);
+	}
+
+	private final Map<ItemStack, List<?>> products = new IdentityHashMap<>();
+
+	// 代码测试不绑定物品默认组件。只拦截新栈构造，核对实际发出的物品、数量和凭证写入。
+	private MockedConstruction<ItemStack> captureProducts() {
+		return mockConstruction(ItemStack.class, (stack, context) -> products.put(stack, context.arguments()));
+	}
+
+	private void leave(Entity.RemovalReason reason) {
+		when(subject.getRemovalReason()).thenReturn(reason);
+		try (var stacks = captureProducts()) {
+			NeoForge.EVENT_BUS.post(new EntityLeaveLevelEvent(subject, other));
+		}
+	}
+
+	private void kill() {
+		var drops = new ArrayList<ItemEntity>();
+		NeoForge.EVENT_BUS.post(new LivingDropsEvent(subject, mock(DamageSource.class), drops, false));
+		assertTrue(drops.isEmpty());
+		assertTrue(data.getBooleanOr("containment:breached", false));
+		leave(Entity.RemovalReason.KILLED);
+	}
+
+	private void assertSingleShard() {
+		var stack = ArgumentCaptor.forClass(ItemStack.class);
+		verify(subject).spawnAtLocation(eq(other), stack.capture());
+		assertEquals(List.of(FacilityBlocks.ECHO.get(), 1), products.get(stack.getValue()));
+	}
+
+	private void assertFreeSlot(boolean expected) {
+		var spare = new StationNode.Link(GlobalPos.of(Level.OVERWORLD, POS.east()), UUID.randomUUID());
+		var admission = new RoomOccupancy(spare, UUID.randomUUID(), UUID.randomUUID(), 1, false);
+		FacilityServiceTest.withSetting("facility_capacity", 24, capacity -> {
+			capacity.set(1);
+			assertEquals(expected, ledger.canAdmit(owner, facility, admission, null));
+		});
+	}
 
 	private boolean canceledOnJoin() {
 		var event = new EntityJoinLevelEvent(subject, other, true);
@@ -435,6 +500,220 @@ class CoreRecoveryTest {
 			assertNull(intake().egg(specimen));
 		}
 		verify(subject, never()).discard();
+	}
+
+	@Test void suppressionDefaultsToOneShellAndOneShardEvenAfterTheDropsEvent() {
+		assertFalse(ContainmentConfig.autoRecontain());
+		escape();
+		var escaped = current();
+		when(world.isLoaded(POS)).thenReturn(true);
+		when(other.addFreshEntity(any(EggShell.class))).thenReturn(true);
+		var shellId = UUID.randomUUID();
+		try (var shells = mockConstruction(EggShell.class, (shell, context) -> when(shell.getUUID()).thenReturn(shellId))) {
+			kill();
+			leave(Entity.RemovalReason.KILLED);
+			assertEquals(1, shells.constructed().size());
+			var expected = new WildClaims.Claim(facility, SPECIES, shellId, 43, true, 0, Optional.empty(), Optional.empty());
+			assertEquals(expected, WildClaims.get(server).find(specimen, 9000));
+			verify(shells.constructed().getFirst()).bind(specimen, expected);
+			verify(other).addFreshEntity(shells.constructed().getFirst());
+		}
+		assertSingleShard();
+		assertEquals(escaped.release(), current());
+		assertFreeSlot(true);
+		assertNull(ledger.incidents(facility).escaped(entity));
+		assertNull(ledger.incidents(facility).recall(entity, room.core().position()));
+		assertNull(intake().egg(specimen));
+		assertFalse(core.recovering());
+	}
+
+	@Test void automaticSuppressionReservesTheSlotAndRevivesOnceAtTheOriginalDeadlineAfterReload() {
+		escape();
+		var saved = core.saveWithoutMetadata(RegistryAccess.EMPTY);
+		var escaped = current();
+		FacilityServiceTest.withSetting("auto_recontain", false, setting -> {
+			setting.set(true);
+			assertTrue(ContainmentConfig.autoRecontain());
+			kill();
+			leave(Entity.RemovalReason.KILLED);
+		});
+		assertSingleShard();
+		verify(other, never()).addFreshEntity(any());
+		assertNull(WildClaims.get(server).find(specimen, 530));
+		assertNull(intake().egg(specimen));
+		assertFalse(ledger.releaseRoom(facility, escaped));
+		restart();
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 43, false), current());
+		assertFreeSlot(false);
+		assertFalse(ledger.containsEntity(entity));
+		assertNull(ledger.incidents(facility).escaped(entity));
+		assertEquals(730, ledger.incidents(facility).recall(entity, room.core().position()).cooldown());
+		core.loadWithComponents(TagValueInput.create(new ProblemReporter.Collector(), RegistryAccess.EMPTY, saved));
+		core.onLoad();
+		assertTrue(core.recovering());
+		assertEquals(43, core.version());
+		var pending = core.saveWithoutMetadata(RegistryAccess.EMPTY).read("recovery", LegacyFacilities.Recovery.CODEC).orElseThrow();
+		assertEquals(new LegacyFacilities.Recovery(specimen, SPECIES, Optional.empty(), 730), pending);
+		var interior = POS.above();
+		var empty = mock(FacilityRoom.class);
+		when(empty.bounds()).thenReturn(new AABB(interior));
+		when(empty.inside(interior)).thenReturn(true);
+		when(empty.loaded(world)).thenReturn(true);
+		when(world.enabledFeatures()).thenReturn(FeatureFlags.DEFAULT_FLAGS);
+		when(world.noCollision(any(Zombie.class))).thenReturn(true);
+		when(world.addFreshEntity(any(Zombie.class))).thenReturn(true);
+		try (var rooms = mockStatic(FacilityRoom.class); var spawned = mockConstruction(Zombie.class, (zombie, context) -> {
+			when(zombie.getUUID()).thenReturn(specimen);
+			when(zombie.getPersistentData()).thenReturn(new CompoundTag());
+			doReturn(EntityType.ZOMBIE).when(zombie).getType();
+			when(zombie.isAlive()).thenReturn(true);
+		})) {
+			rooms.when(() -> FacilityRoom.scan(world, core)).thenReturn(empty);
+			when(world.getGameTime()).thenReturn(729L);
+			core.tickCore();
+			assertTrue(spawned.constructed().isEmpty());
+			when(world.getGameTime()).thenReturn(730L);
+			core.tickCore();
+			core.tickCore();
+			assertEquals(1, spawned.constructed().size());
+			var revived = spawned.constructed().getFirst();
+			verify(revived).setUUID(specimen);
+			verify(world).addFreshEntity(revived);
+			assertEquals(44, revived.getPersistentData().getLongOr("containment:version", -1));
+		}
+		assertFalse(core.recovering());
+		assertEquals(new StationNode.Claim(specimen, SPECIES), core.claim());
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 44, false), current());
+	}
+
+	@Test void aReplacedCoreReturnsOneUnboundEggAtTheDeathSiteAndRetriesOnlyTheEgg() {
+		escape();
+		var escaped = current();
+		remove();
+		var replacement = place(POS);
+		restart();
+		assertFreeSlot(false);
+		when(other.isLoaded(DEATH)).thenReturn(true);
+		when(other.addFreshEntity(any(ItemEntity.class))).thenReturn(false, true);
+		var egg = new Intake.Egg(SPECIES, specimen, 43, false, Optional.empty(), Optional.empty());
+		try (var drops = mockConstruction(ItemEntity.class, (drop, context) -> {
+			assertSame(other, context.arguments().getFirst());
+			assertEquals(List.of(-33.5, 57.5, 81.5), context.arguments().subList(1, 4));
+			doReturn(context.arguments().get(4)).when(drop).getItem();
+		})) {
+			FacilityServiceTest.withSetting("auto_recontain", false, setting -> {
+				setting.set(true);
+				kill();
+			});
+			assertEquals(1, drops.constructed().size());
+			assertEquals(escaped.release(), current());
+			assertFreeSlot(true);
+			assertEquals(egg, intake().egg(specimen));
+			assertNull(ledger.issuer(owner, replacement.facility(), replacement.link(), egg));
+			restart();
+			leave(Entity.RemovalReason.KILLED);
+			try (var stacks = captureProducts()) {
+				tick();
+				tick();
+			}
+			assertEquals(2, drops.constructed().size());
+			var expected = new LegacyDeliveries.Pending(facility, owner, SPECIES, GlobalPos.of(Level.NETHER, DEATH), 43, false);
+			for (var drop : drops.constructed()) {
+				verify(drop).setUUID(expected.identity(specimen));
+				assertEquals(List.of(FacilityBlocks.EGG.get()), products.get(drop.getItem()));
+				verify(drop.getItem()).set(FacilityBlocks.TOKEN.get(), egg);
+			}
+		}
+		assertSingleShard();
+		verify(world, never()).addFreshEntity(any());
+		verify(other, never()).addFreshEntity(any(EggShell.class));
+		assertNull(WildClaims.get(server).find(specimen, 530));
+		assertNull(ledger.incidents(facility).escaped(entity));
+		assertSame(intake(), ledger.issuer(owner, replacement.facility(), replacement.link(), egg));
+		assertNull(ledger.occupancy(replacement.facility(), replacement.link().unit()));
+	}
+
+	@Test void onlyTheCurrentKilledBreachCanAdvanceALoadedRoomAndCancelItsDeadline() {
+		assertTrue(ledger.begin(owner, facility, 10));
+		assertTrue(ledger.schedule(facility, room.core().unit(), FacilityRules.DEFAULT.meltdownInterval()));
+		escape();
+		var escaped = current();
+		when(world.isLoaded(POS)).thenReturn(true);
+		when(subject.getEncodeId()).thenReturn(null);
+		FacilityServiceTest.withSetting("auto_recontain", false, setting -> {
+			setting.set(true);
+			leave(Entity.RemovalReason.DISCARDED);
+			data.putLong("containment:version", 41);
+			kill();
+			data.putLong("containment:version", 42);
+			data.store("containment:specimen", UUIDUtil.CODEC, UUID.randomUUID());
+			kill();
+			data.store("containment:specimen", UUIDUtil.CODEC, specimen);
+			assertEquals(escaped, current());
+			assertNotNull(ledger.incidents(facility).escaped(entity));
+			assertTrue(ledger.deadline(facility, room.core().unit()) > 0);
+			verify(subject, never()).spawnAtLocation(eq(other), any(ItemStack.class));
+			var replay = data.copy();
+			kill();
+			assertTrue(core.recovering());
+			assertEquals(43, core.version());
+			assertEquals(0, ledger.deadline(facility, room.core().unit()));
+			restart();
+			when(subject.getPersistentData()).thenReturn(replay);
+			leave(Entity.RemovalReason.KILLED);
+		});
+		assertSingleShard();
+		verify(other, never()).addFreshEntity(any());
+		assertTrue(ledger.active(owner, facility));
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 43, false), current());
+		when(world.isLoaded(POS)).thenReturn(false);
+		remove();
+		assertEquals(44, intake().egg(specimen).version());
+		assertTrue(current().vacant());
+	}
+
+	@Test void aCustomSuppressionTableKeepsItsDamageContextAndReplacesTheShard() {
+		escape();
+		var table = ResourceKey.create(Registries.LOOT_TABLE, Identifier.parse("example:suppression"));
+		settings.apply(Map.of(Identifier.parse("lobecorp:default"), FacilityRules.DEFAULT.withLootTable(table)), null, null);
+		var source = mock(DamageSource.class);
+		FacilityServiceTest.withSetting("auto_recontain", false, setting -> {
+			setting.set(true);
+			data.putLong("containment:version", 41);
+			NeoForge.EVENT_BUS.post(new LivingDropsEvent(subject, source, new ArrayList<>(), true));
+			verify(subject, never()).dropFromLootTable(eq(other), eq(source), eq(true), eq(table), any());
+			data.putLong("containment:version", 42);
+			for (int index = 0; index < 2; index++) {
+				NeoForge.EVENT_BUS.post(new LivingDropsEvent(subject, source, new ArrayList<>(), true));
+			}
+			leave(Entity.RemovalReason.KILLED);
+		});
+		verify(subject).dropFromLootTable(eq(other), eq(source), eq(true), eq(table), any());
+		verify(subject, never()).spawnAtLocation(eq(other), any(ItemStack.class));
+		assertEquals(43, current().revision());
+		assertNull(ledger.incidents(facility).escaped(entity));
+	}
+
+	@Test void legacyLiveMarkerRequiresTheRecordedBreachAndRejectsMixedIdentity() {
+		escape();
+		var original = current();
+		var legacy = new CompoundTag();
+		when(subject.getPersistentData()).thenReturn(legacy);
+		when(subject.getEncodeId()).thenReturn(null);
+		FacilityServiceTest.withSetting("auto_recontain", false, setting -> {
+			setting.set(true);
+			legacy.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, UUID.randomUUID());
+			leave(Entity.RemovalReason.KILLED);
+			legacy.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, specimen);
+			legacy.putLong("containment:version", 42);
+			leave(Entity.RemovalReason.KILLED);
+			assertEquals(original, current());
+			legacy.remove("containment:version");
+			leave(Entity.RemovalReason.KILLED);
+		});
+		assertSingleShard();
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 43, false), current());
+		assertEquals(730, ledger.incidents(facility).recall(entity, room.core().position()).cooldown());
 	}
 
 	@Test void escapeKeepsItsSlotUntilEmergencyRecallEvenAfterReplacementAndRestart() {

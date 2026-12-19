@@ -44,6 +44,8 @@
 
 设施规则和挑战规则分别选用整份配置。优先使用数据包中的默认条目，其次使用 Java 事件的显式覆盖，其余读取服务器配置。
 
+镇压出逃标本后默认生成卵壳。开启 `containment.auto_recontain` 后，原核心有效的标本等待 200 刻复活。原核心已拆除或替换时，在死亡位置掉落无绑定休眠卵。
+
 ## 死亡与紧急终止
 
 服务端配置 containment.death_attribute_penalty 决定死亡时四德基础值的损失比例，范围为 0 到 1。永久修饰随玩家继承。总控台紧急终止班次时，按 containment.emergency_settled_energy_penalty 扣除已结算能源，余额最低为零。两项默认值均为零。

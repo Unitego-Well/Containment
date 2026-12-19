@@ -32,6 +32,8 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 final class SpecimenIntake {
+	private static final String SUPPRESSION_LOOT = "containment:suppression_loot";
+
 	static Optional<Identifier> supported(FacilityService service, LivingEntity subject) {
 		return SpecimenIdentity.resolve(subject).filter(id -> service.program(id).isPresent() || service.tool(id).isPresent());
 	}
@@ -258,9 +260,22 @@ final class SpecimenIntake {
 
 	static void drops(LivingDropsEvent event) {
 		var subject = event.getEntity();
-		if (!(subject.level() instanceof ServerLevel level) || !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
-		subject.getPersistentData().remove("containment:breached");
+		if (!(subject.level() instanceof ServerLevel level)) return;
+		var data = subject.getPersistentData();
+		if (data.getBooleanOr(SUPPRESSION_LOOT, false)
+				|| !data.getBooleanOr("containment:breached", false) && !data.contains(CoreRecovery.LEGACY_SPECIMEN)) return;
 		var rules = FacilitySettings.get(level.getServer());
-		FacilityDrops.add(event, level, rules.lootTable(), rules.echoShards());
+		if (rules.lootTable().isEmpty() || !WildClaims.canReward(level, subject)) return;
+		data.putBoolean(SUPPRESSION_LOOT, true);
+		FacilityDrops.add(event, level, rules.lootTable(), 0);
+	}
+
+	static void rewardSuppression(ServerLevel level, LivingEntity subject) {
+		var data = subject.getPersistentData();
+		data.remove("containment:breached");
+		var rules = FacilitySettings.get(level.getServer());
+		if (!data.getBooleanOr(SUPPRESSION_LOOT, false) && rules.lootTable().isEmpty() && rules.echoShards() > 0) {
+			subject.spawnAtLocation(level, new ItemStack(FacilityBlocks.ECHO.get(), rules.echoShards()));
+		}
 	}
 }
