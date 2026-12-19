@@ -18,6 +18,8 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
+import java.util.Optional;
+
 final class CannedEnkephalin extends Item {
 	private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(Registries.SOUND_EVENT, "lobecorp");
 	private static final DeferredHolder<SoundEvent, SoundEvent> OPEN = sound("enkephalin.open");
@@ -34,7 +36,8 @@ final class CannedEnkephalin extends Item {
 	static void init(IEventBus bus) { SOUNDS.register(bus); }
 
 	@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
-		player.startUsingItem(hand);
+		var stack = player.getItemInHand(hand);
+		if (!stack.is(this) || !Backstreets.start(player, hand, stack, Optional.empty())) return InteractionResult.FAIL;
 		return InteractionResult.CONSUME;
 	}
 
@@ -42,7 +45,7 @@ final class CannedEnkephalin extends Item {
 	@Override public ItemUseAnimation getUseAnimation(ItemStack stack) { return ItemUseAnimation.DRINK; }
 
 	@Override public void onUseTick(Level level, LivingEntity user, ItemStack stack, int remaining) {
-		if (!(user instanceof ServerPlayer)) return;
+		if (!(user instanceof ServerPlayer player) || !Backstreets.tick(player, stack)) return;
 		var sound = switch (DURATION - remaining) {
 			case 13 -> OPEN.get();
 			case 35, 40, 45 -> DRINK.get();
@@ -53,8 +56,19 @@ final class CannedEnkephalin extends Item {
 		if (sound != null) level.playSound(null, user.getX(), user.getY(), user.getZ(), sound, SoundSource.PLAYERS, 1, 1);
 	}
 
+	@Override public void onStopUsing(ItemStack stack, LivingEntity user, int remaining) {
+		if (user instanceof ServerPlayer player) Backstreets.stop(player, stack);
+	}
+
+	@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
+		if (player instanceof ServerPlayer actor && Backstreets.active(actor, stack)) actor.stopUsingItem();
+		return true;
+	}
+
 	@Override public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity user) {
-		if (user instanceof ServerPlayer player) stack.consume(1, player);
+		if (user instanceof ServerPlayer player && player.getUseItemRemainingTicks() <= 0 && Backstreets.finish(player, stack)) {
+			stack.consume(1, player);
+		}
 		return stack;
 	}
 }

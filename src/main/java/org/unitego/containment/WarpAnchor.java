@@ -16,13 +16,15 @@ import java.util.Optional;
 
 record WarpAnchor(Optional<Destination> anchor, Optional<Destination> returnPoint, boolean editable,
                   boolean clearing, Optional<Destination> origin) {
+	private static final String CLEARING = "clearing";
+	private static final String ORIGIN = "charge_origin";
 	static final WarpAnchor EMPTY = new WarpAnchor(Optional.empty(), Optional.empty(), true, false, Optional.empty());
 	private static final Codec<WarpAnchor> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 			Destination.CODEC.optionalFieldOf("anchor").forGetter(WarpAnchor::anchor),
 			Destination.CODEC.optionalFieldOf("return_point").forGetter(WarpAnchor::returnPoint),
 			Codec.BOOL.optionalFieldOf("anchor_editable", true).forGetter(WarpAnchor::editable),
-			Codec.BOOL.optionalFieldOf("clearing", false).forGetter(WarpAnchor::clearing),
-			Destination.CODEC.optionalFieldOf("charge_origin").forGetter(WarpAnchor::origin)
+			Codec.BOOL.optionalFieldOf(CLEARING, false).forGetter(WarpAnchor::clearing),
+			Destination.CODEC.optionalFieldOf(ORIGIN).forGetter(WarpAnchor::origin)
 	).apply(fields, WarpAnchor::new));
 
 	record Destination(ResourceKey<Level> dimension, Optional<Location> location) {
@@ -52,6 +54,15 @@ record WarpAnchor(Optional<Destination> anchor, Optional<Destination> returnPoin
 		return component == null ? Optional.empty() : CODEC.parse(NbtOps.INSTANCE, component.copyTag()).result();
 	}
 
+	static void resetCharge(ItemStack stack) {
+		var component = stack.get(EquipmentComponents.WARP.get());
+		if (component == null || (!component.contains(CLEARING) && !component.contains(ORIGIN))) return;
+		stack.set(EquipmentComponents.WARP.get(), component.update(tag -> {
+			tag.remove(CLEARING);
+			tag.remove(ORIGIN);
+		}));
+	}
+
 	CustomData encode() {
 		return CustomData.of(CODEC.encodeStart(NbtOps.INSTANCE, this).getOrThrow().asCompound().orElseThrow());
 	}
@@ -68,6 +79,5 @@ record WarpAnchor(Optional<Destination> anchor, Optional<Destination> returnPoin
 				.map(point -> point.position().distanceToSqr(user.position()) > 1.0e-6).orElse(true));
 	}
 
-	WarpAnchor idle() { return new WarpAnchor(anchor, returnPoint, editable, false, Optional.empty()); }
 	WarpAnchor returning(Optional<Destination> point) { return new WarpAnchor(anchor, point, editable, false, Optional.empty()); }
 }

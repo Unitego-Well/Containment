@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -41,21 +42,28 @@ final class WarpAnchorItem extends Item {
 	@Override public int getUseDuration(ItemStack stack, LivingEntity user) { return DURATION; }
 
 	@Override public InteractionResult use(Level level, Player player, InteractionHand hand) {
+		var stack = player.getItemInHand(hand);
+		if (!stack.is(this)) return InteractionResult.FAIL;
 		if (fuel(player).isEmpty()) {
 			if (player instanceof ServerPlayer actor) message(actor, "fuel_required");
 			return InteractionResult.FAIL;
 		}
-		var stack = player.getItemInHand(hand);
-		var data = WarpAnchor.read(stack).orElse(null);
-		if (data == null) return InteractionResult.FAIL;
-		player.startUsingItem(hand);
-		if (!player.isUsingItem()) return InteractionResult.FAIL;
-		if (!level.isClientSide()) data.charge(player, player.isShiftKeyDown()).write(stack);
+		var data = WarpAnchor.read(stack);
+		if (data.isEmpty() || !Backstreets.start(player, hand, stack, data)) return InteractionResult.FAIL;
 		return InteractionResult.CONSUME;
 	}
 
+	@Override public void inventoryTick(ItemStack stack, ServerLevel level, Entity owner, EquipmentSlot slot) {
+		if (!(owner instanceof ServerPlayer player) || !Backstreets.active(player, stack)) WarpAnchor.resetCharge(stack);
+	}
+
+	@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
+		if (player instanceof ServerPlayer actor && Backstreets.active(actor, stack)) actor.stopUsingItem();
+		return true;
+	}
+
 	@Override public void onUseTick(Level level, LivingEntity user, ItemStack stack, int remaining) {
-		if (!(level instanceof ServerLevel world)) return;
+		if (!(user instanceof ServerPlayer player) || !(level instanceof ServerLevel world) || !Backstreets.tick(player, stack)) return;
 		var data = WarpAnchor.read(stack).orElse(null);
 		if (data == null || data.moved(user)) user.stopUsingItem();
 		else if (data.origin().isPresent() && remaining % 5 == 0) {
@@ -64,15 +72,14 @@ final class WarpAnchorItem extends Item {
 	}
 
 	@Override public void onStopUsing(ItemStack stack, LivingEntity user, int remaining) {
-		if (user instanceof ServerPlayer) WarpAnchor.read(stack).ifPresent(data -> data.idle().write(stack));
+		if (user instanceof ServerPlayer player) Backstreets.stop(player, stack);
 	}
 
 	@Override public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity user) {
-		if (!(user instanceof ServerPlayer player)) return stack;
+		if (!(user instanceof ServerPlayer player) || !Backstreets.finish(player, stack)) return stack;
 		var charge = WarpAnchor.read(stack).orElse(null);
-		if (charge == null) return stack;
-		charge.idle().write(stack);
-		if (charge.moved(player)) return stack;
+		WarpAnchor.resetCharge(stack);
+		if (charge == null || charge.moved(player)) return stack;
 		var fuel = fuel(player);
 		if (fuel.isEmpty()) message(player, "fuel_required");
 		else if (activate(stack, charge, player)) fuel.shrink(1);
@@ -88,7 +95,7 @@ final class WarpAnchorItem extends Item {
 				WarpAnchor.EMPTY.write(stack);
 				message(player, "cleared");
 			} else {
-				message(player, data.editable() ? "no_destination" : "anchor_locked");
+				message(player, data.anchor().isEmpty() ? "no_destination" : "anchor_locked");
 				return false;
 			}
 			return true;
@@ -96,7 +103,10 @@ final class WarpAnchorItem extends Item {
 		var departure = Destination.capture(player);
 		var target = data.returnPoint().or(data::anchor);
 		if (target.isEmpty()) {
-			if (!data.editable()) return false;
+			if (!data.editable()) {
+				message(player, "anchor_locked");
+				return false;
+			}
 			new WarpAnchor(Optional.of(departure), Optional.empty(), true, false, Optional.empty()).write(stack);
 			message(player, "recorded");
 			return true;
@@ -110,7 +120,10 @@ final class WarpAnchorItem extends Item {
 	}
 
 	private static Optional<Location> landing(ServerLevel level, ServerPlayer player, Destination target) {
-		if (target.location().isPresent()) return target.location();
+		if (target.location().isPresent()) {
+			return target.location().filter(point -> point.position().isFinite() && Float.isFinite(point.yaw())
+					&& Float.isFinite(point.pitch()) && Level.isInSpawnableBounds(BlockPos.containing(point.position())));
+		}
 		var column = BlockPos.containing(player.getX(), 0, player.getZ());
 		if (!level.getWorldBorder().isWithinBounds(column)) return Optional.empty();
 		level.getChunkAt(column);
@@ -140,8 +153,8 @@ final class WarpAnchorItem extends Item {
 		var group = player.level().getEntities(player, bounds, entity -> !entity.isRemoved() && bounds.contains(entity.position()))
 				.stream().map(entity -> new Passenger(entity, landing.position().add(entity.position().subtract(center)),
 						entity.getYRot(), entity.getXRot())).toList();
-		if (!new Passenger(player, landing.position(), landing.yaw(), landing.pitch()).fits(level)
-				|| group.stream().anyMatch(member -> !member.fits(level))) return false;
+		if (destination.location().isEmpty() && (!new Passenger(player, landing.position(), landing.yaw(), landing.pitch()).fits(level)
+				|| group.stream().anyMatch(member -> !member.fits(level)))) return false;
 		for (var member : group) {
 			member.entity.stopRiding();
 			member.entity.ejectPassengers();
