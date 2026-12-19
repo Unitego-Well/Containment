@@ -37,11 +37,13 @@ import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 final class ConductorPanel {
@@ -68,13 +70,19 @@ final class ConductorPanel {
 		@Override public Type<Control> type() { return TYPE; }
 	}
 	private record Session(UUID key, int opened, ResourceKey<Level> level, UUID target, BlockPos destination,
-	                       List<UUID> members, List<Command> actions) {}
-	private final Map<UUID, Session> sessions = new HashMap<>();
+	                       List<UUID> members, List<Command> actions, boolean camera) {
+		boolean current(ServerPlayer actor, int now) {
+			return level == actor.level().dimension() && now - opened < 600;
+		}
+	}
+	private final Map<ServerPlayer, Session> sessions = new IdentityHashMap<>();
+	private final Set<UUID> processing = new HashSet<>();
 
 	static void register(RegisterPayloadHandlersEvent event) {
 		event.registrar("2").playBidirectional(Control.TYPE, Control.CODEC, (command, context) -> {
 			if (context.player() instanceof ServerPlayer actor && eligible(actor)) {
-				WorkPrograms.current(actor.level().getServer()).conductor.control(actor, command);
+				var reply = WorkPrograms.current(actor.level().getServer()).conductor.control(actor, command);
+				if (reply != null) PacketDistributor.sendToPlayer(actor, reply);
 			}
 		});
 		event.registrar("1").playToServer(Open.TYPE, StreamCodec.unit(Open.REQUEST), (request, context) -> {
@@ -99,7 +107,8 @@ final class ConductorPanel {
 	private static boolean member(ServerPlayer actor, ConductorData data, Mob mob) {
 		if (!permitted(actor, mob) || !ConductorOrders.assigned(mob)) return false;
 		var unit = data.unit(mob.getUUID());
-		return unit != null && team(actor).equals(unit.team());
+		return unit != null && team(actor).equals(unit.team())
+				&& unit.dimension().equals(actor.level().dimension().identifier().toString());
 	}
 
 	private static Mob sight(ServerPlayer actor, Vec3 end) {
@@ -115,7 +124,9 @@ final class ConductorPanel {
 		return nearest;
 	}
 
-	void expire(int now) { sessions.values().removeIf(session -> now - session.opened >= 600); }
+	void expire(int now) {
+		sessions.entrySet().removeIf(entry -> entry.getKey().isRemoved() || !entry.getValue().current(entry.getKey(), now));
+	}
 
 	private static List<Mob> nearby(ServerPlayer actor, ConductorData data) {
 		return actor.level().getEntitiesOfClass(Mob.class, actor.getBoundingBox().inflate(64), mob -> member(actor, data, mob))
@@ -126,33 +137,45 @@ final class ConductorPanel {
 		return chosen.size() <= 32 && chosen.stream().distinct().count() == chosen.size() && roster.containsAll(chosen);
 	}
 
-	private void control(ServerPlayer actor, Control input) {
+	Control control(ServerPlayer actor, Control input) {
+		var supervisor = actor.getUUID();
+		if (!processing.add(supervisor)) return null;
+		try {
+			return handle(actor, input);
+		} finally {
+			processing.remove(supervisor);
+		}
+	}
+
+	private Control handle(ServerPlayer actor, Control input) {
 		var server = actor.level().getServer();
 		int now = server.getTickCount();
-		var previous = sessions.get(actor.getUUID());
-		if (previous != null && previous.opened == now) return;
-		if (input.action == -1 && previous != null && now - previous.opened < 5) return;
+		var previous = sessions.get(actor);
+		if (previous != null && previous.opened == now) return null;
 		boolean accepted = input.action == -1;
-		if (!accepted && previous != null && previous.actions.isEmpty() && previous.key.equals(input.token)
-				&& previous.level == actor.level().dimension() && now - previous.opened < 600
-				&& validSelection(previous.members, input.selection)) {
-			sessions.remove(actor.getUUID());
-			if (input.action == Control.SKILL) {
-				accepted = cast(actor, input);
-			} else if (input.action >= 0 && input.action < Command.values().length && input.skills.isEmpty()) {
-				var command = Command.values()[input.action];
-				var members = input.selection.isEmpty() ? previous.members : input.selection;
-				var session = new Session(input.token, now, previous.level, input.target, input.destination, members, List.of(command));
-				accepted = execute(actor, session, command);
-			}
+		if (accepted) {
+			if (!input.token.equals(Control.EMPTY) || !input.skills.isEmpty()
+					|| previous != null && now - previous.opened < 5) return null;
+		} else {
+			if (previous == null || !previous.camera || !previous.key.equals(input.token)) return null;
+			sessions.remove(actor);
+			if (!previous.current(actor, now)) return null;
+			accepted = validSelection(previous.members, input.selection) && dispatch(actor, previous, input);
 		}
 		var units = nearby(actor, ConductorData.get(server));
 		var roster = units.stream().map(Mob::getUUID).toList();
 		int focus = input.selection.size() == 1 ? roster.indexOf(input.selection.getFirst()) : -1;
 		var skills = focus < 0 ? List.<Offer>of() : CommandSkills.available(units.get(focus));
 		var key = UUID.randomUUID();
-		sessions.put(actor.getUUID(), new Session(key, now, actor.level().dimension(), null, null, roster, List.of()));
-		PacketDistributor.sendToPlayer(actor, new Control(key, accepted ? -1 : -2, focus < 0 ? Control.EMPTY : roster.get(focus), BlockPos.ZERO, roster, skills));
+		sessions.put(actor, new Session(key, now, actor.level().dimension(), null, null, roster, List.of(), true));
+		return new Control(key, accepted ? -1 : -2, focus < 0 ? Control.EMPTY : roster.get(focus), BlockPos.ZERO, roster, skills);
+	}
+
+	private boolean dispatch(ServerPlayer actor, Session previous, Control input) {
+		if (input.action == Control.SKILL) return cast(actor, input);
+		if (input.action < 0 || input.action >= Command.values().length || !input.skills.isEmpty()) return false;
+		var members = input.selection.isEmpty() ? previous.members : input.selection;
+		return execute(actor, Command.values()[input.action], input.target, input.destination, members);
 	}
 
 	static boolean cast(ServerPlayer actor, Control request) {
@@ -164,21 +187,37 @@ final class ConductorPanel {
 	}
 
 	static boolean cast(ServerPlayer actor, ConductorData data, Mob caster, Control request) {
-		if (!(caster instanceof CommandSkills provider)) return false;
+		if (!(caster instanceof CommandSkills provider) || request.action != Control.SKILL || request.skills.size() != 1
+				|| request.selection.size() != 1 || !request.selection.getFirst().equals(caster.getUUID())) return false;
+		var unit = data.unit(caster.getUUID());
+		if (unit == null || !team(actor).equals(unit.team())) return false;
 		var skill = request.skills.getFirst();
 		if (skill.remainingTicks() != 0 || !CommandSkills.available(caster).contains(skill)) return false;
-		if (!skill.targeted()) return request.target.equals(Control.EMPTY) && provider.commandSkill(skill.id(), caster);
-		if (!(actor.level().getEntity(request.target) instanceof Mob target) || target instanceof Employee
-				|| actor.distanceToSqr(target) > 32 * 32 || actor.isAlliedTo(target) || !actor.hasLineOfSight(target)
-				|| !caster.hasLineOfSight(target) || !data.canTarget(caster.getUUID(), target)) return false;
-		return provider.commandSkill(skill.id(), target);
+		Mob target = caster;
+		if (skill.targeted()) {
+			if (!(actor.level().getEntity(request.target) instanceof Mob victim) || victim instanceof Employee
+					|| actor.distanceToSqr(victim) > 32 * 32 || actor.isAlliedTo(victim) || !actor.hasLineOfSight(victim)
+					|| !caster.hasLineOfSight(victim) || !data.canTarget(caster.getUUID(), victim)) return false;
+			target = victim;
+		} else if (!request.target.equals(Control.EMPTY)) return false;
+		if (!data.update(caster, state -> state.command(OrderType.NONE, null, caster.position()))) return false;
+		var stopped = data.unit(caster.getUUID());
+		boolean accepted = false;
+		try {
+			accepted = provider.commandSkill(skill.id(), target);
+			return accepted;
+		} finally {
+			if (!accepted && stopped != null && stopped.equals(data.unit(caster.getUUID()))) {
+				data.update(caster, state -> state.read(unit));
+			}
+		}
 	}
 
 	void open(ServerPlayer actor) {
 		var level = actor.level();
 		int now = level.getServer().getTickCount();
-		var previous = sessions.get(actor.getUUID());
-		if (previous != null && now - previous.opened < 5) return;
+		var previous = sessions.get(actor);
+		if (processing.contains(actor.getUUID()) || previous != null && now - previous.opened < 5) return;
 		var data = ConductorData.get(level.getServer());
 		var hit = actor.pick(32, 1, false);
 		var target = sight(actor, hit.getLocation());
@@ -217,8 +256,8 @@ final class ConductorPanel {
 		}
 		var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), 150), Optional.empty());
 		if (buttons.isEmpty()) buttons.add(close);
-		sessions.put(actor.getUUID(), new Session(key, now, level.dimension(), target == null ? null : target.getUUID(), destination,
-				members.stream().map(Mob::getUUID).toList(), List.copyOf(actions)));
+		sessions.put(actor, new Session(key, now, level.dimension(), target == null ? null : target.getUUID(), destination,
+				members.stream().map(Mob::getUUID).toList(), List.copyOf(actions), false));
 		var common = new CommonDialogData(Component.translatable("screen.lobecorp.conductor.title"), Optional.empty(), true, false,
 				DialogAction.CLOSE, List.of(new PlainMessage(body, 280)), List.of());
 		actor.openDialog(Holder.direct(new MultiActionDialog(common, buttons, actions.isEmpty() ? Optional.empty() : Optional.of(close), 2)));
@@ -234,28 +273,28 @@ final class ConductorPanel {
 	}
 
 	boolean submit(ServerPlayer actor, CompoundTag input) {
-		var session = sessions.get(actor.getUUID());
-		if (session == null || !session.key.toString().equals(input.getStringOr("token", ""))) return false;
-		sessions.remove(actor.getUUID());
-		var level = actor.level();
+		var session = sessions.get(actor);
+		if (session == null || session.camera || !session.key.toString().equals(input.getStringOr("token", ""))) return false;
+		sessions.remove(actor);
 		int choice = input.getIntOr("choice", -1);
-		if (level.dimension() != session.level || level.getServer().getTickCount() - session.opened >= 600
+		if (!session.current(actor, actor.level().getServer().getTickCount())
 				|| choice < 0 || choice >= session.actions.size()) return false;
-		return execute(actor, session, session.actions.get(choice));
+		return execute(actor, session.actions.get(choice), session.target, session.destination, session.members);
 	}
 
-	private boolean execute(ServerPlayer actor, Session session, Command action) {
+	private boolean execute(ServerPlayer actor, Command action, UUID targetId, BlockPos point, List<UUID> members) {
 		var level = actor.level();
 		var data = ConductorData.get(level.getServer());
-		Mob target = session.target != null && level.getEntity(session.target) instanceof Mob mob ? mob : null;
+		Mob target = targetId != null && level.getEntity(targetId) instanceof Mob mob ? mob : null;
 		if (action == Command.JOIN || action == Command.RELEASE || action == Command.ATTACK) {
-			if (target == null || !target.isAlive() || actor.distanceToSqr(target) > 32 * 32 || !actor.hasLineOfSight(target)) return false;
+			if (target == null || target.level() != level || !target.isAlive() || target.isRemoved()
+					|| actor.distanceToSqr(target) > 32 * 32 || !actor.hasLineOfSight(target)) return false;
 			if (action == Command.RELEASE) {
 				if (!member(actor, data, target)) return false;
-				data.remove(session.target);
+				data.remove(targetId);
 				return true;
 			}
-			if (data.unit(session.target) != null || ConductorOrders.assigned(target)) return false;
+			if (data.unit(targetId) != null || ConductorOrders.assigned(target)) return false;
 			if (action == Command.JOIN) {
 				if (!permitted(actor, target)) return false;
 				data.putTeam(team(actor));
@@ -264,7 +303,7 @@ final class ConductorPanel {
 			if (target instanceof Employee || actor.isAlliedTo(target)) return false;
 		}
 		int issued = 0;
-		for (var id : session.members) {
+		for (var id : members) {
 			if (!(level.getEntity(id) instanceof Mob mob) || !member(actor, data, mob)) continue;
 			var order = switch (action) {
 				case MOVE -> OrderType.MOVE;
@@ -276,7 +315,7 @@ final class ConductorPanel {
 			if (order == OrderType.ATTACK && !data.canTarget(id, target)) continue;
 			var unit = data.unit(id);
 			var destination = switch (order) {
-				case MOVE -> slot(session.destination, issued, session.members.size());
+				case MOVE -> slot(point, issued, members.size());
 				case RETURN -> unit.origin() == null ? mob.position() : unit.origin().vector();
 				case ATTACK -> target.position();
 				default -> mob.position();
@@ -284,8 +323,8 @@ final class ConductorPanel {
 			var pos = BlockPos.containing(destination);
 			if (!level.isLoaded(pos) || !level.getWorldBorder().isWithinBounds(pos) || level.isOutsideBuildHeight(pos)) continue;
 			if (order == OrderType.MOVE && actor.position().distanceToSqr(destination) > 40 * 40) continue;
-			data.update(id, state -> state.command(order, order == OrderType.ATTACK ? session.target : null, destination));
-			issued++;
+			var victim = order == OrderType.ATTACK ? targetId : null;
+			if (data.update(mob, state -> state.command(order, victim, destination))) issued++;
 		}
 		return issued > 0;
 	}

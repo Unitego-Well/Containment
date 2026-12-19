@@ -33,7 +33,7 @@ public final class ConductorOrders {
 	public static boolean assigned(Mob mob) { return mob.hasData(UNIT); }
 
 	public static boolean controllable(Mob mob) {
-		return mob.isAlive() && !mob.isNoAi() && !(mob instanceof Employee employee && employee.onDuty())
+		return mob.isAlive() && !mob.isRemoved() && !mob.isNoAi() && !(mob instanceof Employee employee && employee.onDuty())
 				&& (!(mob instanceof CombatParticipant combatant) || combatant.acceptsConductorControl());
 	}
 
@@ -42,16 +42,16 @@ public final class ConductorOrders {
 		if (!Double.isFinite(order.x()) || !Double.isFinite(order.y()) || !Double.isFinite(order.z())
 				|| !Double.isFinite(order.movementSpeed())) return false;
 		switch (order.order()) {
-			case NONE -> {
+			case NONE, MOVE, RETURN -> {
 				mob.setTarget(null);
 				mob.getNavigation().stop();
 			}
-			case MOVE, RETURN -> mob.setTarget(null);
 			case ATTACK -> {
 				if (order.target().isEmpty()) return false;
 				var target = level.getEntity(UUID.fromString(order.target()));
 				if (!(target instanceof LivingEntity living)
-						|| !ConductorData.get(level.getServer()).canTarget(mob.getUUID(), living)) return false;
+						|| !ConductorData.get(level.getServer()).canTarget(mob, living)) return false;
+				mob.getNavigation().stop();
 				mob.setTarget(living);
 			}
 			default -> { return false; }
@@ -86,12 +86,13 @@ public final class ConductorOrders {
 		var state = mob.getData(UNIT);
 		if (state.order == ConductorData.OrderType.ATTACK && mob.tickCount % 10 == 0) {
 			var data = ConductorData.get(level.getServer());
-			if (state.target != null && level.getEntity(state.target) instanceof LivingEntity target && data.canTarget(mob.getUUID(), target)) {
+			if (state.target != null && level.getEntity(state.target) instanceof LivingEntity target && data.canTarget(mob, target)) {
 				if (mob.getTarget() != target) mob.setTarget(target);
 			} else {
 				mob.setTarget(null);
 				mob.getNavigation().stop();
 				state.command(ConductorData.OrderType.NONE, null, mob.position());
+				state.moveResult = ConductorData.MoveResult.CANCELED;
 				data.commit(mob);
 			}
 			return;

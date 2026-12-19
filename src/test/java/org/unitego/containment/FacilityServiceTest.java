@@ -1152,6 +1152,10 @@ class FacilityServiceTest {
 		var data = mock(ConductorData.class);
 		when(level.getEntity(victim)).thenReturn(target);
 		when(caster.getUUID()).thenReturn(unit);
+		var membership = mock(ConductorData.Unit.class);
+		when(membership.team()).thenReturn("supervisor/" + worker);
+		when(data.unit(unit)).thenReturn(membership);
+		when(data.update(eq(caster), any())).thenReturn(true);
 		var skill = new Offer(RULE, true, 0);
 		var order = new ConductorPanel.Control(worker, -3, victim, BlockPos.ZERO, List.of(unit), List.of(skill));
 		when(provider.commandSkills()).thenReturn(List.of(new Offer(RULE, true, 20)));

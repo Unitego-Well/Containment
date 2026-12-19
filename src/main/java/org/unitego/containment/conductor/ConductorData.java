@@ -37,6 +37,7 @@ public class ConductorData extends SavedData {
 	private final Map<String, MemberInfo> memberInfo;
 	private final Map<String, Pending> pending;
 	private final Map<UUID, Mob> loaded = new HashMap<>();
+	private final Set<UUID> joining = new HashSet<>();
 	private MinecraftServer server;
 	private long revision;
 
@@ -158,74 +159,60 @@ public class ConductorData extends SavedData {
 	}
 
 	public boolean join(Mob mob, String team) {
-		if (!teams.containsKey(team) || !ConductorOrders.controllable(mob) || mob.level().getServer() != server) {
+		UUID id = mob.getUUID();
+		if (!teams.containsKey(team) || !ConductorOrders.controllable(mob) || mob.level().getServer() != server
+				|| find(id) != mob || unit(id) != null || mob.hasData(ConductorOrders.UNIT)) {
 			return false;
 		}
 		var state = new ConductorUnitData();
 		state.team = team;
 		state.origin = mob.position();
 		state.destination = mob.position();
-		assign(mob.getUUID(), state.snapshot(mob));
-		if (!mob.hasData(ConductorOrders.UNIT)) {
-			return false;
+		if (!joining.add(id)) return false;
+		try {
+			if (!ConductorOrders.accept(mob, state.snapshot(mob))) return false;
+			loaded.put(id, mob);
+			pending.remove(id.toString());
+			mob.setPersistenceRequired();
+			commit(mob);
+			return true;
+		} finally {
+			joining.remove(id);
 		}
-		mob.setPersistenceRequired();
-		remember(mob);
-		return true;
 	}
 
 	public void update(UUID uuid, Consumer<ConductorUnitData> mutation) {
-		if (!acceptsControl(uuid)) {
+		Mob mob = find(uuid);
+		if (mob != null) {
+			update(mob, mutation);
 			return;
 		}
 		Unit before = unit(uuid);
 		if (before == null) {
 			return;
 		}
-		Mob mob = find(uuid);
-		ConductorUnitData state;
-		if (mob != null) {
-			if (!mob.hasData(ConductorOrders.UNIT)) {
-				return;
-			}
-			state = mob.getData(ConductorOrders.UNIT);
-		} else {
-			state = new ConductorUnitData();
-			state.read(before);
-		}
-
+		var state = new ConductorUnitData();
+		state.read(before);
 		mutation.accept(state);
-		if (mob != null) {
-			if (!teams.containsKey(state.team) || !ConductorOrders.accept(mob, state.snapshot(mob))) {
-				state.read(before);
-				return;
-			}
-
-			commit(mob);
-		} else if (teams.containsKey(state.team)) {
-			assign(uuid, state.snapshot(before.dimension(), before.chunkX(), before.chunkZ()));
-		}
+		if (!teams.containsKey(state.team)) return;
+		var next = state.snapshot(before.dimension(), before.chunkX(), before.chunkZ());
+		units.put(uuid.toString(), next);
+		pending.put(uuid.toString(), new Pending(next, ++revision, false));
+		CombatRelations.get(server).assign(uuid, factionId(next.team()), factionId(next.team()));
+		setDirty();
 	}
 
-	private void assign(UUID uuid, Unit unit) {
-		Mob mob = find(uuid);
-		long next = ++revision;
-		if (mob != null) {
-			if (!ConductorOrders.accept(mob, unit)) {
-				return;
-			}
-			ConductorUnitData state = mob.getData(ConductorOrders.UNIT);
-			state.revision = next;
-			loaded.put(uuid, mob);
-			units.put(uuid.toString(), state.snapshot(mob));
-			pending.remove(uuid.toString());
-		} else {
-			units.put(uuid.toString(), unit);
-			pending.put(uuid.toString(), new Pending(unit, next, false));
+	/// 面板只向刚核验过的在线实例下令，离场后不转为离线待交付指令。
+	public boolean update(Mob mob, Consumer<ConductorUnitData> mutation) {
+		if (find(mob.getUUID()) != mob || !mob.hasData(ConductorOrders.UNIT) || !ConductorOrders.controllable(mob)) {
+			return false;
 		}
-
-		CombatRelations.get(server).assign(uuid, factionId(unit.team()), factionId(unit.team()));
-		setDirty();
+		var state = new ConductorUnitData();
+		state.read(mob.getData(ConductorOrders.UNIT).snapshot(mob));
+		mutation.accept(state);
+		if (!teams.containsKey(state.team) || !ConductorOrders.accept(mob, state.snapshot(mob))) return false;
+		commit(mob);
+		return true;
 	}
 
 	public void commit(Mob mob) {
@@ -262,15 +249,25 @@ public class ConductorData extends SavedData {
 
 	public boolean canTarget(UUID uuid, LivingEntity target) {
 		Mob mob = find(uuid);
-		return !uuid.equals(target.getUUID()) && target.isAlive() && !target.isSpectator() && !allied(uuid, target.getUUID())
-				&& (mob == null || mob.level() == target.level() && mob.canAttack(target) && !mob.isAlliedTo(target)
-				&& !(mob instanceof CombatParticipant combatant && combatant.isNaturalCombatAlly(target)));
+		if (mob != null) return canTarget(mob, target);
+		var unit = unit(uuid);
+		return unit != null && unit.dimension().equals(target.level().dimension().identifier().toString())
+				&& validTarget(uuid, target);
+	}
+
+	boolean canTarget(Mob mob, LivingEntity target) {
+		return mob.level() == target.level() && validTarget(mob.getUUID(), target) && mob.canAttack(target)
+				&& !mob.isAlliedTo(target) && !(mob instanceof CombatParticipant combatant && combatant.isNaturalCombatAlly(target));
+	}
+
+	private boolean validTarget(UUID uuid, LivingEntity target) {
+		return !uuid.equals(target.getUUID()) && target.isAlive() && !target.isRemoved() && !target.isSpectator()
+				&& target.isAttackable() && target.attackable() && !allied(uuid, target.getUUID());
 	}
 
 	public void attach(Mob mob) {
-		if (!ConductorOrders.controllable(mob)) {
-			return;
-		}
+		Mob current = loaded.get(mob.getUUID());
+		if (current != null && current != mob && !current.isRemoved() && current.level() == mob.level()) return;
 		String key = mob.getUUID().toString();
 		Pending delivery = pending.get(key);
 		if (delivery != null && delivery.released()) {
@@ -294,19 +291,24 @@ public class ConductorData extends SavedData {
 		}
 
 		if (!teams.containsKey(state.team)) {
+			loaded.put(mob.getUUID(), mob);
 			remove(mob.getUUID());
 			return;
 		}
 
-		if (state.order == OrderType.ATTACK_POINT || state.commandedSkill != null) {
-			state.order = OrderType.NONE;
-			state.target = null;
-			state.commandedSkill = null;
+		var previous = units.get(key);
+		boolean changedLevel = previous != null && !previous.dimension().equals(mob.level().dimension().identifier().toString());
+		if (changedLevel) state.origin = mob.position();
+		if (state.order == OrderType.ATTACK_POINT || state.commandedSkill != null
+				|| changedLevel && (state.order == OrderType.MOVE || state.order == OrderType.RETURN)) {
+			state.command(OrderType.NONE, null, mob.position());
+			state.moveResult = MoveResult.CANCELED;
 		}
 
 		if (!ConductorOrders.accept(mob, state.snapshot(mob))) {
 			state.command(OrderType.NONE, null, mob.position());
 			state.moveResult = MoveResult.CANCELED;
+			mob.setTarget(null);
 			mob.getNavigation().stop();
 		}
 
@@ -315,6 +317,8 @@ public class ConductorData extends SavedData {
 	}
 
 	public void detach(Mob mob, boolean permanent) {
+		Mob current = loaded.get(mob.getUUID());
+		if (current != null && current != mob) return;
 		if (mob.hasData(ConductorOrders.UNIT)) {
 			commit(mob);
 		}

@@ -47,6 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.unitego.containment.conductor.ConductorData;
+import org.unitego.containment.conductor.ConductorOrders;
 import org.unitego.lobecorp.integration.HeadlessTestServer;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
@@ -90,6 +92,7 @@ class IndependentWorldTest {
 		UUID subject;
 		UUID remains;
 		UUID archive;
+		UUID member;
 		UUID[] delivered;
 		try (var server = HeadlessTestServer.start(directory)) {
 			var service = verifyProviders(server);
@@ -140,6 +143,7 @@ class IndependentWorldTest {
 			checkGate(level, true);
 			archive = startArchive(server, player, facility);
 			delivered = checkPendingDeliveries(server, profile.id());
+			member = checkConductor(server, profile.id());
 			server.tick(5);
 			assertEquals(6F, CombatShields.remaining(cow, Channel.PHYSICS));
 		}
@@ -159,6 +163,18 @@ class IndependentWorldTest {
 			assertTrue(progress.active());
 			assertEquals(30, progress.target());
 			checkGate(server.overworld(), true);
+			var roster = ConductorData.get(server);
+			var recruit = assertInstanceOf(Mob.class, server.overworld().getEntity(member));
+			assertTrue(ConductorOrders.assigned(recruit));
+			assertEquals("supervisor/" + profile.id(), roster.unit(member).team());
+			assertFalse(roster.join(recruit, "second"));
+			roster.remove(member);
+			assertFalse(ConductorOrders.assigned(recruit));
+			assertNull(roster.unit(member));
+			assertTrue(roster.join(recruit, "second"));
+			recruit.discard();
+			assertNull(roster.unit(member));
+			assertNull(roster.memberInfo(member));
 			var restoredRun = Challenges.get(server).run(archive);
 			assertNotNull(restoredRun);
 			assertEquals(Mode.TRACE, restoredRun.mode());
@@ -179,6 +195,22 @@ class IndependentWorldTest {
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
 		}
+	}
+
+	private static UUID checkConductor(HeadlessTestServer server, UUID supervisor) {
+		var level = server.overworld();
+		var recruit = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
+		assertNotNull(recruit);
+		recruit.setPos(Vec3.atBottomCenterOf(CORE.south(5)));
+		assertTrue(level.addFreshEntity(recruit));
+		var roster = ConductorData.get(server);
+		var team = "supervisor/" + supervisor;
+		roster.putTeam(team);
+		roster.putTeam("second");
+		assertTrue(roster.join(recruit, team));
+		assertFalse(roster.join(recruit, "second"));
+		assertEquals(team, roster.unit(recruit.getUUID()).team());
+		return recruit.getUUID();
 	}
 
 	private static UUID[] checkPendingDeliveries(HeadlessTestServer server, UUID owner) {
