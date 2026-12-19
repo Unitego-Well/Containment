@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
@@ -14,6 +15,7 @@ import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
 final class FruitFlight {
+	private static final Identifier VISUAL_TYPE = Identifier.parse("lobecorp:fruit_bullet");
 	static final double RANGE = 10;
 	private final ServerLevel level;
 	private final Violet owner;
@@ -37,7 +39,8 @@ final class FruitFlight {
 			var direction = aim.yRot((float) Math.toRadians((0.5 - random.nextFloat()) * 120));
 			double angle = Math.toRadians((random.nextFloat() - 0.3) * 35 + 40);
 			var velocity = direction.scale(Math.cos(angle)).add(0, Math.sin(angle), 0).normalize().scale(0.6);
-			VirtualSpace.of(level).spawn(pose, 160, available, new FruitFlight(level, owner, velocity)::advance);
+			VirtualSpace.of(level).spawn(pose, 160, available, new FruitFlight(level, owner, velocity)::advance)
+					.track(VISUAL_TYPE, 96);
 		}
 	}
 

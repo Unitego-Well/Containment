@@ -75,6 +75,7 @@ final class SweeperLeap extends Goal {
 	@Override public void start() {
 		owner.getNavigation().stop();
 		owner.engage(target);
+		owner.setAction(Sweeper.ACTION_LEAP);
 		windup = 5;
 		airborne = 0;
 		recovery = 0;
@@ -107,6 +108,7 @@ final class SweeperLeap extends Goal {
 					12 - fall.getValue(), AttributeModifier.Operation.ADD_VALUE));
 			owner.setJumping(false);
 			owner.setOnGround(false);
+			owner.setAction(Sweeper.ACTION_LEAP_FLIGHT);
 			owner.setDeltaMovement(path.movement());
 			sweepFlight(level);
 			return;
@@ -115,7 +117,7 @@ final class SweeperLeap extends Goal {
 		sweepFlight(level);
 		if (!flying()) return;
 		if (++airborne >= 2 && owner.onGround()) {
-			finishFlight();
+			finishFlight(true);
 			recovery = 10;
 			try (var landing = new ServerHitbox(level, owner, victim -> recovery > 0 && Sweeper.hostile(owner, victim))) {
 				landing.sweep(new Pose(LANDING, owner.position(), Vec3.ZERO), (victim, _) -> land(level, victim));
@@ -155,7 +157,7 @@ final class SweeperLeap extends Goal {
 		return true;
 	}
 
-	private void finishFlight() {
+	private void finishFlight(boolean landed) {
 		if (!flying()) return;
 		flight.close();
 		flight = null;
@@ -166,13 +168,15 @@ final class SweeperLeap extends Goal {
 		if (resistance != null) resistance.removeModifier(RESISTANCE);
 		var fall = owner.getAttribute(Attributes.SAFE_FALL_DISTANCE);
 		if (fall != null) fall.removeModifier(SAFE_FALL);
+		if (landed) owner.setActionFor(Sweeper.ACTION_LEAP_LAND, 20);
 	}
 
 	@Override public void stop() {
-		finishFlight();
+		finishFlight(false);
 		contacts.clear();
 		target = null;
 		windup = 0;
 		recovery = 0;
+		owner.setAction(Sweeper.ACTION_NONE);
 	}
 }

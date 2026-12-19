@@ -51,6 +51,17 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 			"sweeper", Sweeper::new, MobCategory.MONSTER, builder -> builder.sized(0.75F, 1.95F));
 	private static final EntityDataAccessor<Integer> VARIANT = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> ATTACK_STAGE = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
+	private static final EntityDataAccessor<Integer> ACTION = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
+	static final int ACTION_NONE = 0;
+	static final int ACTION_ATTACK_FIRST = 1;
+	static final int ACTION_ATTACK_SECOND = 2;
+	static final int ACTION_ATTACK_THIRD = 3;
+	static final int ACTION_LEAP = 4;
+	static final int ACTION_LEAP_FLIGHT = 5;
+	static final int ACTION_LEAP_LAND = 6;
+	static final int ACTION_CLEAR_START = 7;
+	static final int ACTION_CLEAR_LOOP = 8;
+	static final int ACTION_CLEAR_END = 9;
 	private UUID event;
 	private UUID challengeTarget;
 	private boolean affiliated;
@@ -58,6 +69,7 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	private long lastCombat;
 	private SweeperLeap leap;
 	private SweeperAttack attack;
+	private int actionUntil;
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
@@ -74,11 +86,29 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 		super.defineSynchedData(builder);
 		builder.define(VARIANT, 0);
 		builder.define(ATTACK_STAGE, 0);
+		builder.define(ACTION, ACTION_NONE);
 	}
 
 	int variant() { return getEntityData().get(VARIANT); }
 	int attackStage() { return getEntityData().get(ATTACK_STAGE); }
-	void setAttackStage(int stage) { getEntityData().set(ATTACK_STAGE, stage); }
+	int action() { return getEntityData().get(ACTION); }
+	void setAction(int action) {
+		actionUntil = 0;
+		getEntityData().set(ACTION, action);
+	}
+	void setActionFor(int action, int ticks) {
+		actionUntil = tickCount + Math.max(1, ticks);
+		getEntityData().set(ACTION, action);
+	}
+	void setAttackStage(int stage) {
+		getEntityData().set(ATTACK_STAGE, stage);
+		setAction(switch (stage) {
+			case 1 -> ACTION_ATTACK_FIRST;
+			case 2 -> ACTION_ATTACK_SECOND;
+			case 3 -> ACTION_ATTACK_THIRD;
+			default -> ACTION_NONE;
+		});
+	}
 	UUID challenge() { return event; }
 	UUID challengeTarget() { return challengeTarget; }
 	@Override public boolean acceptsConductorControl() { return challenge() == null; }
@@ -196,6 +226,7 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	}
 
 	@Override public void tick() {
+		if (actionUntil > 0 && tickCount >= actionUntil) setAction(ACTION_NONE);
 		if (level() instanceof ServerLevel && (isNoAi() || !isAlive() || ResourceBreaks.preventsCombat(this))) interruptForStun();
 		if (event != null && isAlive() && level() instanceof ServerLevel level) {
 			var server = level.getServer();

@@ -123,6 +123,7 @@ final class SweeperCleanup extends Goal {
 		nextSide = 0;
 		progressAt = level.getGameTime();
 		replans = 0;
+		worker.setAction(Sweeper.ACTION_CLEAR_START);
 		return true;
 	}
 
@@ -155,6 +156,7 @@ final class SweeperCleanup extends Goal {
 	}
 
 	private void releaseTarget() {
+		boolean hadWork = working || target != null;
 		if (aid != null) aid.leave(worker);
 		aid = null;
 		if (target != null) {
@@ -171,6 +173,7 @@ final class SweeperCleanup extends Goal {
 			}
 			working = false;
 		}
+		if (hadWork) worker.setActionFor(Sweeper.ACTION_CLEAR_END, 10);
 		windup = WINDUP;
 	}
 
@@ -217,6 +220,7 @@ final class SweeperCleanup extends Goal {
 		working = true;
 		if (windup > 0) {
 			windup--;
+			if (windup == 0) worker.setAction(Sweeper.ACTION_CLEAR_LOOP);
 			return;
 		}
 		if (target instanceof ItemEntity item) {

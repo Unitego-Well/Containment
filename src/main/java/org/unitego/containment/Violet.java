@@ -18,6 +18,9 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
@@ -73,6 +76,13 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 			Identifier.parse("lobecorp:melee_movement"), -0.5, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 	private static final int ATTACKS_TO_BURST = 3;
 	private static final double MELEE_RANGE = 3.5;
+	private static final EntityDataAccessor<Integer> ACTION = SynchedEntityData.defineId(Violet.class, EntityDataSerializers.INT);
+	static final int ACTION_NONE = 0;
+	static final int ACTION_ATTACK = 1;
+	static final int ACTION_BULLET = 2;
+	static final int ACTION_SELF_DESTRUCT_CHARGE = 3;
+	static final int ACTION_SELF_DESTRUCT_EXPLODE = 4;
+	static final int ACTION_SELF_DESTRUCT_INTERRUPTED = 5;
 	private int remaining = ATTACKS_TO_BURST;
 	private PendingAim pendingAim;
 	private int actionTicks;
@@ -81,12 +91,28 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	private int windup;
 	private float interrupted;
 	private int nextStep;
+	private int actionUntil;
 
 	private record PendingAim(Identifier skill, LivingEntity target) {}
 
 	private Violet(EntityType<Violet> type, Level level) {
 		super(type, level);
 		if (type == FRUIT.get() && !level.isClientSide()) EntitySkillCooldownClock.set(this, BARRAGE, 100);
+	}
+
+	@Override protected void defineSynchedData(SynchedEntityData.Builder builder) {
+		super.defineSynchedData(builder);
+		builder.define(ACTION, ACTION_NONE);
+	}
+
+	int action() { return getEntityData().get(ACTION); }
+	private void setAction(int action) {
+		actionUntil = 0;
+		getEntityData().set(ACTION, action);
+	}
+	private void setActionFor(int action, int ticks) {
+		actionUntil = tickCount + Math.max(1, ticks);
+		getEntityData().set(ACTION, action);
 	}
 
 	private static DeferredHolder<SoundEvent, SoundEvent> sound(String path) {
@@ -198,6 +224,9 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 			victim = target;
 		}
 		casting = id;
+		if (ATTACK.equals(id)) setAction(ACTION_ATTACK);
+		else if (BARRAGE.equals(id)) setAction(ACTION_BULLET);
+		else setAction(ACTION_SELF_DESTRUCT_CHARGE);
 		if (ATTACK.equals(id)) {
 			var speed = getAttribute(Attributes.MOVEMENT_SPEED);
 			if (speed != null && !speed.hasModifier(MELEE_MOVEMENT.id())) speed.addTransientModifier(MELEE_MOVEMENT);
@@ -260,16 +289,20 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		windup = 0;
 		actionTicks = 0;
 		interrupted = 0;
+		setAction(ACTION_NONE);
 	}
 
 	private void cancelCast() {
+		boolean interruptedSelfDestruct = BURST_SKILL.equals(casting) && windup > 0;
 		if (BURST_SKILL.equals(casting)) remaining = ATTACKS_TO_BURST;
 		clearCast();
+		if (interruptedSelfDestruct) setActionFor(ACTION_SELF_DESTRUCT_INTERRUPTED, 8);
 	}
 
 	@Override public void interruptForStun() { cancelCast(); }
 
 	@Override public void tick() {
+		if (actionUntil > 0 && tickCount >= actionUntil) setAction(ACTION_NONE);
 		if ((casting != null || pendingAim != null) && (isNoAi() || !isAlive())) cancelCast();
 		super.tick();
 	}
@@ -334,6 +367,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 
 	private void activate(ServerLevel world) {
 		if (BURST_SKILL.equals(casting)) {
+			setActionFor(ACTION_SELF_DESTRUCT_EXPLODE, 35);
 			playSound(BURST.get());
 			var center = getBoundingBox().getCenter();
 			world.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z, 8, 1, 1, 1, 0);
