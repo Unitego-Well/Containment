@@ -6,17 +6,21 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.SpawnEggItem;
 import net.minecraft.world.level.Level;
@@ -31,8 +35,8 @@ import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.neoforged.neoforge.fluids.FluidType;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import org.unitego.containment.conductor.ConductorData;
 import org.unitego.containment.conductor.ConductorOrders;
-import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.seedoflight.api.combat.CombatRelations;
@@ -40,12 +44,12 @@ import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 final class Violet extends PathfinderMob implements Enemy, CombatParticipant, CommandSkills, Stun.Interruptible {
 	private static final DeferredRegister.Entities TYPES = DeferredRegister.createEntities("lobecorp");
@@ -64,13 +68,20 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	private static final Identifier ATTACK = Identifier.parse("lobecorp:fruit_attack");
 	private static final Identifier BARRAGE = Identifier.parse("lobecorp:fruit_bullets");
 	private static final Identifier BURST_SKILL = Identifier.parse("lobecorp:fruit_self_destruct");
-	private int remaining = 3;
-	private int recovery;
+	private static final AttributeModifier MELEE_MOVEMENT = new AttributeModifier(
+			Identifier.parse("lobecorp:melee_movement"), -0.5, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+	private static final int ATTACKS_TO_BURST = 3;
+	private static final double MELEE_RANGE = 3.5;
+	private int remaining = ATTACKS_TO_BURST;
+	private PendingAim pendingAim;
+	private int actionTicks;
 	private Identifier casting;
-	private UUID victim;
+	private LivingEntity victim;
 	private int windup;
 	private float interrupted;
 	private int nextStep;
+
+	private record PendingAim(Identifier skill, LivingEntity target) {}
 
 	private Violet(EntityType<Violet> type, Level level) {
 		super(type, level);
@@ -135,89 +146,203 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	}
 
 	boolean valid(LivingEntity target) {
-		return target != null && target.level() == level() && target.isAlive() && !target.isSpectator() && canAttack(target)
-				&& !isNaturalCombatAlly(target) && !isAlliedTo(target) && level() instanceof ServerLevel world
-				&& !CombatRelations.get(world.getServer()).allied(getUUID(), target.getUUID());
+		if (!(level() instanceof ServerLevel world) || target == null || target == this || target.level() != world
+				|| !target.isAlive() || target.isSpectator() || !canAttack(target) || isNaturalCombatAlly(target)
+				|| isAlliedTo(target)) return false;
+		if (!shrine()) {
+			if (target.isRemoved() || !target.isAttackable() || !target.attackable()
+					|| world.getEntity(target.getUUID()) != target
+					|| target instanceof Player player && player.isCreative()
+					|| target instanceof CombatParticipant ally && ally.isNaturalCombatAlly(this)) return false;
+			if (target instanceof OwnableEntity owned && owned.getRootOwner() instanceof LivingEntity owner
+					&& (owner == this || isAlliedTo(owner.getTeam()))) return false;
+		}
+		return !CombatRelations.get(world.getServer()).allied(getUUID(), target.getUUID());
 	}
 
 	private int remainingTicks(Identifier skill) {
-		return Math.clamp(EntitySkillCooldownClock.remaining(this, skill), recovery, Integer.MAX_VALUE);
+		return Math.clamp(EntitySkillCooldownClock.remaining(this, skill), actionTicks, Integer.MAX_VALUE);
 	}
 
 	@Override public List<Offer> commandSkills() {
-		if (shrine()) return List.of();
+		if (shrine() || !isAlive() || isRemoved() || isNoAi() || pendingAim != null) return List.of();
 		if (remaining == 0) return List.of(new Offer(BURST_SKILL, false, remainingTicks(BURST_SKILL)));
 		return List.of(new Offer(ATTACK, true, remainingTicks(ATTACK)), new Offer(BARRAGE, true, remainingTicks(BARRAGE)));
 	}
 
-	@Override public boolean commandSkill(Identifier id, Mob target) { return begin(id, target); }
+	@Override public boolean commandSkill(Identifier id, Mob target) { return begin(id, target, true); }
 
-	private boolean begin(Identifier id, LivingEntity target) {
-		if (shrine() || !isAlive() || isNoAi() || ResourceBreaks.preventsCombat(this)
-				|| remainingTicks(id) > 0 || !(level() instanceof ServerLevel)) return false;
+	private boolean begin(Identifier id, LivingEntity target, boolean commanded) {
+		if (casting != null || pendingAim != null || id == null || shrine() || !isAlive() || isRemoved() || isNoAi()
+				|| !(level() instanceof ServerLevel) || ResourceBreaks.preventsCombat(this) || remainingTicks(id) > 0) return false;
 		if (remaining == 0) {
-			if (!BURST_SKILL.equals(id)) return false;
+			if (!BURST_SKILL.equals(id) || target != this) return false;
 			windup = 100;
-			recovery = 102;
+			actionTicks = 102;
 			interrupted = 0;
-			victim = null;
 		} else {
 			boolean ranged = BARRAGE.equals(id);
 			if (!ranged && !ATTACK.equals(id)) return false;
-			if (!valid(target) || !hasLineOfSight(target) || distanceTo(target) > (ranged ? 10 : 3.5)) return false;
+			if (!canReach(target, ranged ? FruitFlight.RANGE : MELEE_RANGE)) return false;
+			// 未编队的直接调用没有可重试的指挥命令，沿用同步起手。
+			if (!aim(target, commanded && !ConductorOrders.assigned(this))) {
+				if (commanded) pendingAim = new PendingAim(id, target);
+				return true;
+			}
 			windup = ranged ? 40 : 15;
-			recovery = ranged ? 41 : 35;
+			actionTicks = ranged ? 41 : 35;
 			EntitySkillCooldownClock.set(this, id, ranged ? 100 : 35);
-			victim = target.getUUID();
+			victim = target;
 		}
 		casting = id;
-		getNavigation().stop();
+		if (ATTACK.equals(id)) {
+			var speed = getAttribute(Attributes.MOVEMENT_SPEED);
+			if (speed != null && !speed.hasModifier(MELEE_MOVEMENT.id())) speed.addTransientModifier(MELEE_MOVEMENT);
+		} else {
+			holdPosition();
+		}
 		return true;
 	}
 
-	@Override public void interruptForStun() {
+	boolean canReach(LivingEntity target, double range) {
+		return valid(target) && distanceToSqr(target) <= range * range && hasLineOfSight(target);
+	}
+
+	private boolean aim(LivingEntity target, boolean immediate) {
+		var center = target.getBoundingBox().getCenter();
+		var offset = center.subtract(position());
+		float yaw = offset.horizontalDistanceSqr() == 0 ? getYRot()
+				: (float) (Mth.atan2(offset.z, offset.x) * Mth.RAD_TO_DEG) - 90;
+		float speed = immediate ? 180 : getHeadRotSpeed();
+		float facing = Mth.approachDegrees(yRotO, yaw, speed);
+		float body = Mth.approachDegrees(yBodyRotO, yaw, speed);
+		float head = Mth.approachDegrees(yHeadRotO, yaw, speed);
+		head = body + Mth.clamp(Mth.wrapDegrees(head - body), -getMaxHeadYRot(), getMaxHeadYRot());
+		setYRot(facing);
+		setYBodyRot(body);
+		setYHeadRot(head);
+		getLookControl().setLookAt(center.x, getEyeY(), center.z, 0, 0);
+		return Math.abs(Mth.wrapDegrees(facing - yaw)) <= 0.001F && Math.abs(Mth.wrapDegrees(body - yaw)) <= 0.001F
+				&& Math.abs(Mth.wrapDegrees(head - yaw)) <= 0.001F;
+	}
+
+	private void retryAim(ServerLevel world) {
+		var request = pendingAim;
+		pendingAim = null;
+		if (!ConductorOrders.assigned(this)) return;
+		var unit = ConductorData.get(world.getServer()).unit(getUUID());
+		if (unit == null || unit.order() != ConductorData.OrderType.NONE) return;
+		getNavigation().stop();
+		begin(request.skill(), request.target(), true);
+	}
+
+	private void holdPosition() {
+		getNavigation().stop();
+		var motion = getDeltaMovement();
+		if (motion != null && motion.horizontalDistanceSqr() > 0) setDeltaMovement(0, motion.y, 0);
+	}
+
+	@Override public void travel(Vec3 input) {
+		super.travel(casting != null && !ATTACK.equals(casting) ? Vec3.ZERO : input);
+	}
+
+	private void clearCast() {
+		pendingAim = null;
+		if (ATTACK.equals(casting)) {
+			var speed = getAttribute(Attributes.MOVEMENT_SPEED);
+			if (speed != null) speed.removeModifier(MELEE_MOVEMENT.id());
+		}
 		casting = null;
 		victim = null;
 		windup = 0;
+		actionTicks = 0;
+		interrupted = 0;
+	}
+
+	private void cancelCast() {
+		if (BURST_SKILL.equals(casting)) remaining = ATTACKS_TO_BURST;
+		clearCast();
+	}
+
+	@Override public void interruptForStun() { cancelCast(); }
+
+	@Override public void tick() {
+		if ((casting != null || pendingAim != null) && (isNoAi() || !isAlive())) cancelCast();
+		super.tick();
+	}
+
+	@Override public void onRemovedFromLevel() {
+		if (casting != null || pendingAim != null) cancelCast();
+		super.onRemovedFromLevel();
 	}
 
 	@Override protected void customServerAiStep(ServerLevel world) {
 		super.customServerAiStep(world);
 		var target = getTarget();
-		if (target != null) getLookControl().setLookAt(target);
-		if (shrine()) return;
-		if (recovery > 0) recovery--;
-		if (ResourceBreaks.preventsCombat(this)) {
-			interruptForStun();
+		if (shrine()) {
+			if (target != null) getLookControl().setLookAt(target);
 			return;
+		}
+		if (ResourceBreaks.preventsCombat(this)) {
+			cancelCast();
+			return;
+		}
+		if (pendingAim != null) {
+			retryAim(world);
+			return;
+		}
+		if (target != null && !valid(target)) {
+			setTarget(null);
+			getNavigation().stop();
+			target = null;
 		}
 		if (casting != null) {
-			if (--windup == 0) finish(world);
+			advanceCast(world, target);
 			return;
 		}
-		if (recovery > 0 || ConductorOrders.assigned(this) && target == null) return;
-		if (remaining == 0) { begin(BURST_SKILL, this); return; }
-		if (!valid(target)) return;
+		if (ConductorOrders.assigned(this) && target == null) return;
+		if (remaining == 0) { begin(BURST_SKILL, this, false); return; }
+		if (target == null) return;
 		double distance = distanceTo(target);
-		if (distance <= 10 && (distance >= 5 || random.nextFloat() < 0.3F) && begin(BARRAGE, target)) return;
-		if (!begin(ATTACK, target) && tickCount % 10 == 0) getNavigation().moveTo(target, 1);
+		if (distance <= FruitFlight.RANGE && (distance >= 5 || getRandom().nextFloat() < 0.3F)
+				&& begin(BARRAGE, target, false)) return;
+		if (!begin(ATTACK, target, false)) followTarget(world, target);
 	}
 
-	private void finish(ServerLevel world) {
-		var action = casting;
-		casting = null;
-		if (BURST_SKILL.equals(action)) {
+	private void followTarget(ServerLevel world, LivingEntity target) {
+		getLookControl().setLookAt(target);
+		if (world.getGameTime() % 10 == 0) getNavigation().moveTo(target, 0.4);
+	}
+
+	private void advanceCast(ServerLevel world, LivingEntity target) {
+		if (ATTACK.equals(casting)) {
+			if (target != null) followTarget(world, target);
+		} else {
+			holdPosition();
+		}
+		if (--actionTicks == 0) {
+			boolean exploded = BURST_SKILL.equals(casting);
+			clearCast();
+			if (exploded) discard();
+		} else if (windup > 0 && --windup == 0) {
+			activate(world);
+		}
+	}
+
+	private void activate(ServerLevel world) {
+		if (BURST_SKILL.equals(casting)) {
 			playSound(BURST.get());
 			var center = getBoundingBox().getCenter();
 			world.sendParticles(ParticleTypes.EXPLOSION, center.x, center.y, center.z, 8, 1, 1, 1, 0);
 			for (var candidate : world.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(8), this::valid)) {
+				if (!BURST_SKILL.equals(casting)) break;
 				if (candidate.getBoundingBox().distanceToSqr(center) <= 64) damage(world, candidate, 30);
 			}
-			discard();
-		} else if (world.getEntity(victim) instanceof LivingEntity target && valid(target) && hasLineOfSight(target)) {
-			if (BARRAGE.equals(action) && distanceTo(target) <= 10) FruitFlight.scatter(world, this, target);
-			if (ATTACK.equals(action) && distanceTo(target) <= 3.5 && damage(world, target, (float) getAttributeValue(Attributes.ATTACK_DAMAGE))
-					&& random.nextFloat() < 0.3F) remaining--;
+		} else if (BARRAGE.equals(casting)) {
+			FruitFlight.scatter(world, this, victim);
+		} else if (canReach(victim, MELEE_RANGE) && damage(world, victim, (float) getAttributeValue(Attributes.ATTACK_DAMAGE))
+				&& remaining > 0 && getRandom().nextFloat() < 0.3F) {
+			remaining--;
 		}
 	}
 
@@ -229,15 +354,15 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	@Override public boolean hurtServer(ServerLevel world, DamageSource source, float amount) {
 		float before = getHealth();
 		boolean accepted = super.hurtServer(world, source, amount);
-		if (accepted && BURST_SKILL.equals(casting) && source.getEntity() instanceof LivingEntity) {
-			interrupted += Math.max(0, before - getHealth());
-			if (interrupted >= getMaxHealth() * 0.2F) {
-				remaining = 3;
-				casting = null;
-				recovery = 0;
-			}
-		}
+		if (accepted) recordDamage(source, before);
 		return accepted;
+	}
+
+	void recordDamage(DamageSource source, float previousHealth) {
+		if (!BURST_SKILL.equals(casting) || windup == 0 || !isAlive()
+				|| !(source.getEntity() instanceof LivingEntity)) return;
+		interrupted += Math.max(0, previousHealth - getHealth());
+		if (interrupted >= getMaxHealth() * 0.2F) cancelCast();
 	}
 
 	@Override protected void addAdditionalSaveData(ValueOutput output) {
@@ -247,6 +372,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 
 	@Override protected void readAdditionalSaveData(ValueInput input) {
 		super.readAdditionalSaveData(input);
-		remaining = Math.clamp(input.getIntOr("AttacksRemaining", 3), 0, 3);
+		clearCast();
+		remaining = Math.clamp(input.getIntOr("AttacksRemaining", ATTACKS_TO_BURST), 0, ATTACKS_TO_BURST);
 	}
 }

@@ -14,6 +14,7 @@ import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
 
 final class FruitFlight {
+	static final double RANGE = 10;
 	private final ServerLevel level;
 	private final Violet owner;
 	private Vec3 velocity;
@@ -25,14 +26,15 @@ final class FruitFlight {
 	}
 
 	static void scatter(ServerLevel level, Violet owner, LivingEntity target) {
+		if (owner.level() != level || !owner.canReach(target, RANGE)) return;
 		var random = owner.getRandom();
 		int count = 5 + random.nextInt(3);
 		var origin = owner.position().add(0, 1.5, 0);
 		var pose = new LcTransform(origin, new Quaternionf(), new Vec3(1, 1, 1));
-		var aim = target.getBoundingBox().getCenter().subtract(origin).normalize();
+		var aim = owner.getLookAngle();
 		var available = VirtualSpace.whilePresent(level, owner);
 		for (int index = 0; index < count; index++) {
-			var direction = aim.yRot((float) Math.toRadians((random.nextFloat() - 0.5) * 120));
+			var direction = aim.yRot((float) Math.toRadians((0.5 - random.nextFloat()) * 120));
 			double angle = Math.toRadians((random.nextFloat() - 0.3) * 35 + 40);
 			var velocity = direction.scale(Math.cos(angle)).add(0, Math.sin(angle), 0).normalize().scale(0.6);
 			VirtualSpace.of(level).spawn(pose, 160, available, new FruitFlight(level, owner, velocity)::advance);
