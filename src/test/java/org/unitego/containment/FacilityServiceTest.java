@@ -525,7 +525,8 @@ class FacilityServiceTest {
 			when(employee.position()).thenReturn(Vec3.atCenterOf(OUTSIDE));
 			when(employee.blockPosition()).thenReturn(OUTSIDE);
 			var station = terminal.getBlockPos();
-			when(employee.available(player, station, core.facility())).thenReturn(true);
+			when(employee.available(player, station, core.facility())).thenCallRealMethod();
+			when(employee.canWork(worker, core.facility())).thenCallRealMethod();
 			var job = new Assignment(core.facility(), core.link().unit(), core.version(), COW, TYPE);
 			assertFalse(Employees.assign(player, station, id, service, core, job));
 			when(employee.serves(worker, core.facility())).thenReturn(true);

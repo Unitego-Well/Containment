@@ -37,16 +37,27 @@ public final class Employee extends PathfinderMob {
 	}
 
 	public boolean serves(UUID owner, UUID account) {
-		return owner.equals(supervisor) && account.equals(facility);
+		return supervisor != null && supervisor.equals(owner) && facility != null && facility.equals(account);
 	}
 
-	public boolean onDuty() { return gate != null; }
-	boolean supervisedBy(UUID owner) { return owner.equals(supervisor); }
+	public boolean onDuty() {
+		return gate != null || level() instanceof ServerLevel world && WorkPrograms.current(world.getServer()).queue.busy(getUUID());
+	}
 
-	@Override protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-		if (!player.isShiftKeyDown() || player.isSpectator() || !isAlive()) return super.mobInteract(player, hand);
-		if (player instanceof ServerPlayer actor && supervisedBy(actor.getUUID())) {
-			if (NeoForge.EVENT_BUS.post(new EmployeeEquipmentEvent(actor, this, hand)).handled()) return InteractionResult.SUCCESS;
+	boolean canWork(UUID owner, UUID account) {
+		return isAlive() && !isNoAi() && serves(owner, account) && !ConductorOrders.assigned(this);
+	}
+
+	boolean supervisedBy(UUID owner) {
+		return serves(owner, facility) && level() instanceof ServerLevel world && Employees.owns(world, owner, facility);
+	}
+
+	@Override
+	protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+		if (player instanceof ServerPlayer actor && actor.isShiftKeyDown() && isAlive() && level() == actor.level()
+				&& Employees.online(actor) && actor.level().getEntity(getUUID()) == this && supervisedBy(actor.getUUID())) {
+			var event = NeoForge.EVENT_BUS.post(new EmployeeEquipmentEvent(actor, this, hand));
+			if (event.handled()) return InteractionResult.SUCCESS;
 		}
 		return super.mobInteract(player, hand);
 	}
@@ -57,8 +68,8 @@ public final class Employee extends PathfinderMob {
 	}
 
 	boolean available(ServerPlayer actor, BlockPos station, UUID account) {
-		return isAlive() && !isNoAi() && !onDuty() && !ConductorOrders.assigned(this)
-				&& serves(actor.getUUID(), account) && station.closerToCenterThan(position(), 64);
+		return level() == actor.level() && canWork(actor.getUUID(), account) && !onDuty()
+				&& station.closerToCenterThan(position(), Employees.RANGE);
 	}
 
 	void travel(BlockPos entrance) {
@@ -125,8 +136,11 @@ public final class Employee extends PathfinderMob {
 		super.readAdditionalSaveData(input);
 		facility = input.read("facility", UUIDUtil.CODEC).orElse(null);
 		supervisor = input.read("supervisor", UUIDUtil.CODEC).orElse(null);
-		gate = input.read("gate", BlockPos.CODEC).orElse(null);
-		outer = input.read("outer_gate", BlockPos.CODEC).orElse(null);
-		throughOuter = input.getBooleanOr("through_outer", false);
+		boolean hired = facility != null && supervisor != null;
+		if (hired) setPersistenceRequired();
+		gate = hired ? input.read("gate", BlockPos.CODEC).orElse(null) : null;
+		outer = gate == null ? null : input.read("outer_gate", BlockPos.CODEC).orElse(null);
+		throughOuter = outer != null && input.getBooleanOr("through_outer", false);
+		leaving = 0;
 	}
 }

@@ -98,6 +98,8 @@ final class StandaloneFacilities implements FacilityService {
 	public boolean start(ServerPlayer supervisor, LivingEntity worker, Assignment assignment, Site site) {
 		if (!eligible(supervisor) || !worker.isAlive() || worker.isSpectator() || worker.level() != supervisor.level()
 				|| worker instanceof ServerPlayer && worker != supervisor) return false;
+		if (worker instanceof Employee employee && (supervisor.level().getEntity(employee.getUUID()) != employee
+				|| employee.onDuty() || !employee.canWork(supervisor.getUUID(), assignment.facility()))) return false;
 		var resources = WorkPrograms.current(server);
 		var program = resources.get(assignment.species());
 		var ledger = FacilityLedger.get(server);
@@ -170,6 +172,7 @@ final class StandaloneFacilities implements FacilityService {
 			var level = server.getLevel(session.dimension);
 			if (level == null || !(level.getEntity(session.worker) instanceof LivingEntity worker)
 					|| !worker.isAlive() || worker.isSpectator()
+					|| worker instanceof Employee employee && !employee.canWork(session.supervisor, session.assignment.facility())
 					|| worker instanceof ServerPlayer && server.getPlayerList().getPlayer(session.worker) != worker) {
 				queue.remove(session);
 				continue;

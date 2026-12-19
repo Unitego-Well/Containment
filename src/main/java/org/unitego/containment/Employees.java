@@ -2,6 +2,7 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -25,6 +26,8 @@ import java.util.Map;
 import java.util.UUID;
 
 final class Employees {
+	static final int RANGE = 64;
+	private static final int ROSTER_SIZE = 16;
 	private static final DeferredRegister.Entities TYPES = DeferredRegister.createEntities("lobecorp");
 	static final DeferredHolder<EntityType<?>, EntityType<Employee>> TYPE = register();
 
@@ -52,7 +55,25 @@ final class Employees {
 		return remaining == 0 ? payment : Map.of();
 	}
 
+	static boolean online(ServerPlayer actor) {
+		return actor.isAlive() && !actor.isSpectator()
+				&& actor.level().getServer().getPlayerList().getPlayer(actor.getUUID()) == actor;
+	}
+
+	static boolean owns(ServerLevel level, UUID supervisor, UUID facility) {
+		return facility != null && FacilityLedger.get(level.getServer()).intake(supervisor, facility) != null;
+	}
+
+	private static StationNode linkedCore(ServerPlayer actor, BlockPos position, StationBlock.Kind kind, UUID facility) {
+		var level = actor.level();
+		if (!online(actor) || !level.isLoaded(position) || !(level.getBlockEntity(position) instanceof StationNode station)
+				|| station.kind() != kind) return null;
+		var core = station.core(actor);
+		return core != null && owns(level, actor.getUUID(), facility) && facility.equals(core.facility()) ? core : null;
+	}
+
 	static boolean hire(ServerPlayer actor, BlockPos console, UUID facility) {
+		if (linkedCore(actor, console, StationBlock.Kind.CONSOLE, facility) == null) return false;
 		var inventory = actor.getInventory();
 		var cost = fee(inventory, FacilitySettings.get(actor.level().getServer()).hireEmeralds());
 		if (cost.isEmpty()) return false;
@@ -75,15 +96,32 @@ final class Employees {
 		return false;
 	}
 
+	private static List<Employee> candidates(ServerPlayer actor, BlockPos station, UUID facility) {
+		return actor.level().getEntitiesOfClass(Employee.class, new AABB(station).inflate(RANGE),
+				employee -> employee.available(actor, station, facility));
+	}
+
+	private static Comparator<Employee> priority(BlockPos station) {
+		var center = station.getCenter();
+		return Comparator.comparingDouble((Employee employee) -> employee.distanceToSqr(center)).thenComparing(Employee::getUUID);
+	}
+
 	static List<Employee> available(ServerPlayer actor, BlockPos station, UUID facility) {
-		return actor.level().getEntitiesOfClass(Employee.class, new AABB(station).inflate(64),
-				employee -> employee.available(actor, station, facility)).stream()
-				.sorted(Comparator.comparingDouble(employee -> employee.distanceToSqr(station.getCenter()))).limit(16).toList();
+		if (!online(actor) || !owns(actor.level(), actor.getUUID(), facility)) return List.of();
+		return candidates(actor, station, facility).stream().sorted(priority(station)).limit(ROSTER_SIZE).toList();
 	}
 
 	static boolean assign(ServerPlayer actor, BlockPos station, UUID id, FacilityService service,
 	                      StationNode core, FacilityService.Assignment job) {
-		if (!(actor.level().getEntity(id) instanceof Employee employee) || !employee.available(actor, station, core.facility())) return false;
+		if (core == null || linkedCore(actor, station, StationBlock.Kind.TERMINAL, job.facility()) != core
+				|| !job.unit().equals(core.link().unit()) || job.claimVersion() != core.version() || core.claim() == null
+				|| !job.species().equals(core.claim().species())) return false;
+		if (!(actor.level().getEntity(id) instanceof Employee employee) || !id.equals(employee.getUUID())
+				|| !employee.available(actor, station, job.facility())) return false;
+		var order = priority(station);
+		long ahead = candidates(actor, station, job.facility()).stream()
+				.filter(other -> order.compare(other, employee) < 0).limit(ROSTER_SIZE).count();
+		if (ahead == ROSTER_SIZE) return false;
 		var site = new StationWork(core);
 		if (!service.start(actor, employee, job, site)) return false;
 		employee.travel(site.gate(employee.position()));
