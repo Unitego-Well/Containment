@@ -42,6 +42,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	private boolean passed;
 	private float biomass;
 	private long lastCombat;
+	private SweeperLeap leap;
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
@@ -63,6 +64,8 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	UUID challenge() { return event; }
 
 	@Override protected void registerGoals() {
+		leap = new SweeperLeap(this);
+		goalSelector.addGoal(0, leap);
 		goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2, true));
 		goalSelector.addGoal(2, new SweeperCleanup(this));
 		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true));
@@ -91,7 +94,12 @@ final class Sweeper extends PathfinderMob implements Enemy {
 		return null;
 	}
 
+	@Override public void travel(Vec3 input) {
+		super.travel(leap != null && leap.flying() ? Vec3.ZERO : input);
+	}
+
 	@Override public void tick() {
+		if (leap != null && leap.flying() && (isNoAi() || !isAlive())) leap.stop();
 		if (event != null && level() instanceof ServerLevel level && (tickCount == 0 || tickCount % 10 == 0)) {
 			var server = level.getServer();
 			var run = Challenges.get(server).run(event);
@@ -100,7 +108,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 				discard();
 				return;
 			}
-			if (getTarget() == null && !isNoAi() && isAlive()) follow(level, run.route());
+			if (getTarget() == null && !isNoAi() && isAlive() && !leap.flying()) follow(level, run.route());
 		}
 		super.tick();
 	}

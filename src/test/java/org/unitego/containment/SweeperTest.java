@@ -2,6 +2,9 @@ package org.unitego.containment;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import org.unitego.seedoflight.api.control.EntityGrabUtil;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.AABB;
 import org.unitego.seedoflight.api.combat.Remains;
@@ -37,6 +40,28 @@ class SweeperTest {
 	private float damage(float amount) {
 		var container = new DamageContainer(source, amount);
 		return NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(mob, container)).getNewDamage();
+	}
+
+	@Test void leapChecksSizeIndependentlyOfDamageAndNeverRepeatsAContact() {
+		var leap = new SweeperLeap(mob);
+		var sources = mock(DamageSources.class);
+		when(mob.damageSources()).thenReturn(sources);
+		when(sources.mobAttack(mob)).thenReturn(source);
+		when(mob.getAttributeValue(Attributes.ATTACK_DAMAGE)).thenReturn(6D);
+		when(attacker.getUUID()).thenReturn(UUID.randomUUID());
+		when(attacker.getBbHeight()).thenReturn(2.5F);
+		try (var grab = mockStatic(EntityGrabUtil.class)) {
+			leap.contact(level, attacker);
+			leap.contact(level, attacker);
+			verify(attacker).hurtServer(level, source, 0.9F);
+			grab.verify(() -> EntityGrabUtil.grab(mob, attacker, 3));
+			var large = mock(LivingEntity.class);
+			when(large.getUUID()).thenReturn(UUID.randomUUID());
+			when(large.getBbWidth()).thenReturn(2.51F);
+			leap.contact(level, large);
+			verify(large).hurtServer(level, source, 0.9F);
+			grab.verifyNoMoreInteractions();
+		}
 	}
 
 	@Test void cleanupUsesBoxEdgesAndKeepsChallengeMembersOut() {
