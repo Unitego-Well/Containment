@@ -2,7 +2,6 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -54,7 +53,11 @@ final class WarpAnchorItem extends Item {
 	}
 
 	@Override public void inventoryTick(ItemStack stack, ServerLevel level, Entity owner, EquipmentSlot slot) {
-		if (!(owner instanceof ServerPlayer player) || !Backstreets.active(player, stack)) WarpAnchor.resetCharge(stack);
+		if (owner instanceof ServerPlayer player) {
+			if (!Backstreets.active(player, stack)) Backstreets.cancel(player, stack);
+		} else {
+			WarpAnchor.resetCharge(stack);
+		}
 	}
 
 	@Override public boolean onDroppedByPlayer(ItemStack stack, Player player) {
@@ -63,12 +66,9 @@ final class WarpAnchorItem extends Item {
 	}
 
 	@Override public void onUseTick(Level level, LivingEntity user, ItemStack stack, int remaining) {
-		if (!(user instanceof ServerPlayer player) || !(level instanceof ServerLevel world) || !Backstreets.tick(player, stack)) return;
+		if (!(user instanceof ServerPlayer player) || !Backstreets.tick(player, stack)) return;
 		var data = WarpAnchor.read(stack).orElse(null);
 		if (data == null || data.moved(user)) user.stopUsingItem();
-		else if (data.origin().isPresent() && remaining % 5 == 0) {
-			world.sendParticles(ParticleTypes.PORTAL, user.getX(), user.getY() + 1, user.getZ(), 8, 1, 1, 1, 0.2);
-		}
 	}
 
 	@Override public void onStopUsing(ItemStack stack, LivingEntity user, int remaining) {
@@ -78,11 +78,21 @@ final class WarpAnchorItem extends Item {
 	@Override public ItemStack finishUsingItem(ItemStack stack, Level level, LivingEntity user) {
 		if (!(user instanceof ServerPlayer player) || !Backstreets.finish(player, stack)) return stack;
 		var charge = WarpAnchor.read(stack).orElse(null);
-		WarpAnchor.resetCharge(stack);
-		if (charge == null || charge.moved(player)) return stack;
+		if (charge == null) return stack;
+		if (charge.moved(player)) {
+			WarpAnchorRift.close(player, charge, WarpAnchorRift.Phase.CANCEL);
+			WarpAnchor.resetCharge(stack);
+			return stack;
+		}
 		var fuel = fuel(player);
+		boolean completed = false;
 		if (fuel.isEmpty()) message(player, "fuel_required");
-		else if (activate(stack, charge, player)) fuel.shrink(1);
+		else if (activate(stack, charge, player)) {
+			fuel.shrink(1);
+			completed = true;
+		}
+		WarpAnchor.resetCharge(stack);
+		WarpAnchorRift.close(player, charge, completed ? WarpAnchorRift.Phase.TRANSFER : WarpAnchorRift.Phase.CANCEL);
 		return stack;
 	}
 

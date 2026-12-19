@@ -71,7 +71,11 @@ final class Backstreets {
 			return false;
 		}
 		if (player instanceof ServerPlayer actor) {
-			anchor.ifPresent(data -> data.charge(actor, actor.isShiftKeyDown()).write(stack));
+			anchor.ifPresent(data -> {
+				var charged = data.charge(actor, actor.isShiftKeyDown());
+				charged.write(stack);
+				WarpAnchorRift.open(actor, charged);
+			});
 			actor.setData(USING, new Use(stack, hand, stack.getOrDefault(component, CustomData.EMPTY)));
 		}
 		return true;
@@ -103,7 +107,17 @@ final class Backstreets {
 		var use = player.getExistingDataOrNull(USING);
 		if (use == null || (use.stack() != stack && player.getUseItem() != stack)) return;
 		player.removeData(USING);
-		if (use.stack().getItem() instanceof WarpAnchorItem) WarpAnchor.resetCharge(use.stack());
+		if (use.stack().getItem() instanceof WarpAnchorItem) {
+			var data = WarpAnchor.read(use.stack()).orElse(null);
+			if (data != null) WarpAnchorRift.close(player, data, WarpAnchorRift.Phase.CANCEL);
+			WarpAnchor.resetCharge(use.stack());
+		}
+	}
+
+	static void cancel(ServerPlayer player, ItemStack stack) {
+		var data = WarpAnchor.read(stack).orElse(null);
+		if (data != null) WarpAnchorRift.close(player, data, WarpAnchorRift.Phase.CANCEL);
+		WarpAnchor.resetCharge(stack);
 	}
 
 	static void init(IEventBus bus) {

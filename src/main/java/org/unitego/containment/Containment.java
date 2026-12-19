@@ -24,6 +24,7 @@ public final class Containment {
 		if (STANDALONE) {
 			container.registerConfig(ModConfig.Type.SERVER, ContainmentConfig.SPEC);
 			Backstreets.init(bus);
+			bus.addListener(WarpAnchorRift::register);
 			ToolEffects.init(bus);
 			NeoForge.EVENT_BUS.addListener(ToolEffects::register);
 			NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> ToolPrograms.depart(event.getEntity()));
@@ -50,6 +51,7 @@ public final class Containment {
 			NeoForge.EVENT_BUS.addListener(SweeperAttack::unload);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::teleport);
 			NeoForge.EVENT_BUS.addListener(ContainmentField::travel);
+			NeoForge.EVENT_BUS.addListener(WarpAnchorRift::tracking);
 			NeoForge.EVENT_BUS.addListener(SpecimenIntake::drops);
 			ConductorOrders.init(bus);
 			FacilityBlocks.init(bus);

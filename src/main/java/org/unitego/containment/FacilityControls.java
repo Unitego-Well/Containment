@@ -37,6 +37,7 @@ public final class FacilityControls {
 	@SubscribeEvent
 	public static void handlers(RegisterClientPayloadHandlersEvent event) {
 		if (!Containment.STANDALONE) return;
+		event.register(WarpAnchorRift.TYPE, (message, context) -> WarpAnchorRiftClient.receive(context.player().level(), message));
 		event.register(ConductorPanel.Control.TYPE, (message, context) -> {
 			if (Minecraft.getInstance().screen instanceof ConductorScreen screen) screen.receive(message);
 		});
@@ -50,6 +51,8 @@ public final class FacilityControls {
 
 	@SubscribeEvent
 	public static void tick(ClientTickEvent.Post event) {
+		if (!Containment.STANDALONE) return;
+		WarpAnchorRiftClient.tick();
 		if (work == null) return;
 		var minecraft = Minecraft.getInstance();
 		while (conductor.consumeClick()) {
