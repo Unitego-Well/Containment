@@ -14,6 +14,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.containment.Employee;
+import org.unitego.containment.Sweeper;
 
 import java.util.UUID;
 
@@ -32,6 +33,12 @@ public final class ConductorOrders {
 
 	public static boolean assigned(Mob mob) { return mob.hasData(UNIT); }
 
+	/// 遗骸快照可能早于死亡离队，入场前去掉旧单位附件，避免加入事件重放死者的指令。
+	public static void clearInheritedOrder(Sweeper revived) {
+		if (revived.isAddedToLevel()) throw new IllegalStateException("Already in world");
+		revived.removeData(UNIT);
+	}
+
 	public static boolean controllable(Mob mob) {
 		return mob.isAlive() && !mob.isRemoved() && !mob.isNoAi() && !(mob instanceof Employee employee && employee.onDuty())
 				&& (!(mob instanceof CombatParticipant combatant) || combatant.acceptsConductorControl());
@@ -41,27 +48,31 @@ public final class ConductorOrders {
 		if (!(mob.level() instanceof ServerLevel level) || !controllable(mob)) return false;
 		if (!Double.isFinite(order.x()) || !Double.isFinite(order.y()) || !Double.isFinite(order.z())
 				|| !Double.isFinite(order.movementSpeed())) return false;
+		LivingEntity victim = null;
 		switch (order.order()) {
-			case NONE, MOVE, RETURN -> {
-				mob.setTarget(null);
-				mob.getNavigation().stop();
+			case CLEANUP, REASSEMBLE -> {
+				if (!(mob instanceof Sweeper) || !order.target().isEmpty() || !order.commandedSkill().isEmpty()) return false;
 			}
+			case NONE, MOVE, RETURN -> {}
 			case ATTACK -> {
 				if (order.target().isEmpty()) return false;
 				var target = level.getEntity(UUID.fromString(order.target()));
 				if (!(target instanceof LivingEntity living)
 						|| !ConductorData.get(level.getServer()).canTarget(mob, living)) return false;
-				mob.getNavigation().stop();
-				mob.setTarget(living);
+				victim = living;
 			}
 			default -> { return false; }
 		}
+		if (mob instanceof Sweeper sweeper) sweeper.resetOrder();
+		mob.getNavigation().stop();
+		mob.setTarget(victim);
 		mob.getData(UNIT).read(order);
 		return true;
 	}
 
 	static void release(Mob mob) {
 		if (mob.removeData(UNIT) != null) {
+			if (mob instanceof Sweeper sweeper) sweeper.resetOrder();
 			mob.getNavigation().stop();
 			mob.setTarget(null);
 		}
@@ -89,6 +100,7 @@ public final class ConductorOrders {
 			if (state.target != null && level.getEntity(state.target) instanceof LivingEntity target && data.canTarget(mob, target)) {
 				if (mob.getTarget() != target) mob.setTarget(target);
 			} else {
+				if (mob instanceof Sweeper sweeper) sweeper.resetOrder();
 				mob.setTarget(null);
 				mob.getNavigation().stop();
 				state.command(ConductorData.OrderType.NONE, null, mob.position());

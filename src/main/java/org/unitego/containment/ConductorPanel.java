@@ -200,6 +200,10 @@ final class ConductorPanel {
 					|| !caster.hasLineOfSight(victim) || !data.canTarget(caster.getUUID(), victim)) return false;
 			target = victim;
 		} else if (!request.target.equals(Control.EMPTY)) return false;
+		// 持续工作由单位一次性替换原指令。预先 STOP 会误触发取消冷却并丢失原工作目标。
+		if (caster instanceof Sweeper && SweeperCleanup.order(skill.id()) != null) {
+			return provider.commandSkill(skill.id(), target);
+		}
 		if (!data.update(caster, state -> state.command(OrderType.NONE, null, caster.position()))) return false;
 		var stopped = data.unit(caster.getUUID());
 		boolean accepted = false;

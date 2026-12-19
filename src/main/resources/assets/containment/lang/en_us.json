@@ -5,6 +5,8 @@
   "entity_skill.lobecorp.fruit_attack": "Normal Attack",
   "entity_skill.lobecorp.fruit_bullets": "Fruit Barrage",
   "entity_skill.lobecorp.fruit_self_destruct": "Self Destruction",
+  "entity_skill.lobecorp.sweeper_reassemble": "Reassemble",
+  "entity_skill.lobecorp.sweeper_sweep": "Sweep",
   "item.lobecorp.canned_enkephalin": "Canned Enkephalin",
   "item.lobecorp.fruit_of_understanding_spawn_egg": "Fruit of Understanding Spawn Egg",
   "item.lobecorp.grant_us_love_spawn_egg": "Grant Us Love Spawn Egg",

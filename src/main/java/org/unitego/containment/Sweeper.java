@@ -6,6 +6,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
@@ -30,15 +31,19 @@ import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
+import org.unitego.containment.conductor.ConductorOrders;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.CombatParticipant;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.control.Stun;
 
+import java.util.List;
 import java.util.UUID;
 
-final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
+public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible, CombatParticipant, CommandSkills {
 	private static final DeferredRegister.Entities TYPES = DeferredRegister.createEntities("lobecorp");
 	static final DeferredHolder<EntityType<?>, EntityType<Sweeper>> TYPE = TYPES.registerEntityType(
 			"sweeper", Sweeper::new, MobCategory.MONSTER, builder -> builder.sized(0.75F, 1.95F));
@@ -72,6 +77,11 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 	int attackStage() { return getEntityData().get(ATTACK_STAGE); }
 	void setAttackStage(int stage) { getEntityData().set(ATTACK_STAGE, stage); }
 	UUID challenge() { return event; }
+	@Override public boolean acceptsConductorControl() { return challenge() == null; }
+	@Override public List<Offer> commandSkills() { return SweeperCleanup.offers(this); }
+	@Override public boolean commandSkill(Identifier id, Mob target) {
+		return target == this && SweeperCleanup.command(this, id);
+	}
 
 	static boolean hostile(Sweeper owner, LivingEntity candidate) {
 		if (candidate instanceof Sweeper || candidate instanceof Remains || !owner.canAttack(candidate)
@@ -86,7 +96,8 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 		goalSelector.addGoal(0, leap);
 		goalSelector.addGoal(1, attack);
 		goalSelector.addGoal(2, new SweeperCleanup(this));
-		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true));
+		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true,
+				(target, level) -> !ConductorOrders.assigned(this)));
 	}
 
 	static Sweeper spawn(ServerLevel level, UUID event, Challenges.Run run, int slot) {
@@ -120,12 +131,30 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 		}
 	}
 
+	public void resetOrder() {
+		// TargetGoal 能从自身缓存恢复已清空的攻击目标，先结束原目标再写入新命令。
+		for (var goal : targetSelector.getAvailableGoals()) {
+			if (goal.isRunning()) goal.stop();
+		}
+		// 结束旧命令的近战、飞扑或清扫，及时释放已抓取的实体。
+		for (var goal : goalSelector.getAvailableGoals()) {
+			if (goal.isRunning() && (goal.getGoal() == attack || goal.getGoal() == leap
+					|| goal.getGoal() instanceof SweeperCleanup)) goal.stop();
+		}
+		getMoveControl().setWait();
+	}
+
+	@Override public void onRemovedFromLevel() {
+		if (level() instanceof ServerLevel) resetOrder();
+		super.onRemovedFromLevel();
+	}
+
 	@Override public void travel(Vec3 input) {
 		super.travel(leap != null && leap.flying() ? Vec3.ZERO : input);
 	}
 
 	@Override public void tick() {
-		if (leap != null && leap.flying() && (isNoAi() || !isAlive() || ResourceBreaks.preventsCombat(this))) leap.stop();
+		if (level() instanceof ServerLevel && (isNoAi() || !isAlive() || ResourceBreaks.preventsCombat(this))) interruptForStun();
 		if (event != null && level() instanceof ServerLevel level && (tickCount == 0 || tickCount % 10 == 0)) {
 			var server = level.getServer();
 			var run = Challenges.get(server).run(event);
@@ -184,7 +213,7 @@ final class Sweeper extends PathfinderMob implements Enemy, Stun.Interruptible {
 		float absorbed = Math.min(amount, mob.biomass());
 		mob.setBiomass(mob.biomass() - absorbed);
 		damage.setNewDamage(amount - absorbed);
-		if (mob.challenge() == null && damage.getSource().getEntity() instanceof LivingEntity attacker
+		if (mob.challenge() == null && !ConductorOrders.assigned(mob) && damage.getSource().getEntity() instanceof LivingEntity attacker
 				&& mob.canAttack(attacker) && !mob.isAlliedTo(attacker) && !(attacker instanceof Sweeper)) {
 			mob.setTarget(attacker);
 		}

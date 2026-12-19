@@ -114,6 +114,14 @@ public class ConductorData extends SavedData {
 		return memberInfo.get(uuid.toString());
 	}
 
+	/// 持续工作只承认已挂接的当前本体，离线摘要和同 UUID 的旧实例不能执行或结算。
+	public Unit current(Mob mob) {
+		if (loaded.get(mob.getUUID()) != mob || !mob.hasData(ConductorOrders.UNIT)
+				|| mob.level().getEntity(mob.getUUID()) != mob || !ConductorOrders.controllable(mob)) return null;
+		var unit = unit(mob.getUUID());
+		return teams.containsKey(unit.team()) ? unit : null;
+	}
+
 	public Map<String, MemberInfo> memberInfo() {
 		return Map.copyOf(memberInfo);
 	}
@@ -300,7 +308,8 @@ public class ConductorData extends SavedData {
 		boolean changedLevel = previous != null && !previous.dimension().equals(mob.level().dimension().identifier().toString());
 		if (changedLevel) state.origin = mob.position();
 		if (state.order == OrderType.ATTACK_POINT || state.commandedSkill != null
-				|| changedLevel && (state.order == OrderType.MOVE || state.order == OrderType.RETURN)) {
+				|| changedLevel && (state.order == OrderType.MOVE || state.order == OrderType.RETURN
+						|| state.order == OrderType.CLEANUP || state.order == OrderType.REASSEMBLE)) {
 			state.command(OrderType.NONE, null, mob.position());
 			state.moveResult = MoveResult.CANCELED;
 		}
