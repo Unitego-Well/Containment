@@ -27,6 +27,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.SpawnEggItem;
@@ -119,7 +121,10 @@ class IndependentWorldTest {
 			remains = snapshot.getUUID();
 			var player = server.createPlayer(profile);
 			player.setPos(Vec3.atBottomCenterOf(CORE.south(2)));
-			if (ModList.get().isLoaded("ego_equipment")) checkFollowUps(server, player);
+			if (ModList.get().isLoaded("ego_equipment")) {
+				checkFollowUps(server, player);
+				checkCrossbows(server);
+			}
 			place(player, CORE, FacilityBlocks.CORE.get());
 			var core = assertInstanceOf(StationNode.class, level.getBlockEntity(CORE));
 			assertTrue(core.accessible(player));
@@ -265,6 +270,39 @@ class IndependentWorldTest {
 		assertNull(level.getEntity(shellId));
 		assertNull(level.getEntity(dropId));
 		return new UUID[]{shellId, dropId};
+	}
+
+	private static void checkCrossbows(HeadlessTestServer server) {
+		var level = server.overworld();
+		var shooter = server.createPlayer("Archer");
+		shooter.setPos(Vec3.atBottomCenterOf(CORE.above(6)));
+		var hand = InteractionHand.MAIN_HAND;
+		var ammo = new ItemStack(Items.ARROW, 4);
+		shooter.setItemInHand(InteractionHand.OFF_HAND, ammo);
+		int count = ammo.getCount();
+		for (var name : List.of("screaming_wedge", "faint_aroma", "hypocrisy")) {
+			var key = Identifier.fromNamespaceAndPath("lobecorp", name + "_weapon");
+			var bow = assertInstanceOf(CrossbowItem.class, BuiltInRegistries.ITEM.getOptional(key).orElseThrow());
+			var stack = new ItemStack(bow);
+			shooter.setItemInHand(hand, stack);
+			Virtues.setPoints(shooter, VirtueType.PRUDENCE, 15);
+			assertSame(InteractionResult.FAIL, stack.use(level, shooter, hand));
+			assertEquals(count, ammo.getCount());
+			Virtues.setPoints(shooter, VirtueType.PRUDENCE, 45);
+			assertSame(InteractionResult.CONSUME, stack.use(level, shooter, hand));
+			int remaining = stack.getUseDuration(shooter) - CrossbowItem.getChargeDuration(stack, shooter);
+			stack.onUseTick(level, shooter, remaining);
+			assertTrue(bow.releaseUsing(stack, level, shooter, remaining));
+			shooter.stopUsingItem();
+			assertTrue(CrossbowItem.isCharged(stack));
+			assertEquals(--count, ammo.getCount());
+			assertSame(InteractionResult.CONSUME, stack.use(level, shooter, hand));
+			assertFalse(CrossbowItem.isCharged(stack));
+			var arrows = level.getEntitiesOfClass(AbstractArrow.class, shooter.getBoundingBox().inflate(3),
+					arrow -> arrow.getOwner() == shooter);
+			assertEquals(1, arrows.size());
+			arrows.getFirst().discard();
+		}
 	}
 
 	private static void checkFollowUps(HeadlessTestServer server, ServerPlayer player) {
