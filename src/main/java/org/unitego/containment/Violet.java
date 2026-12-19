@@ -43,6 +43,7 @@ import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.combat.DangerRating;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
 import org.unitego.seedoflight.api.control.Stun;
@@ -105,6 +106,8 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		bus.addListener((EntityAttributeCreationEvent event) -> {
 			event.put(FRUIT.get(), attributes(false));
 			event.put(SHRINE.get(), attributes(true));
+			DangerRating.Grade.TETH.declare(FRUIT.get());
+			DangerRating.Grade.HE.declare(SHRINE.get());
 		});
 	}
 

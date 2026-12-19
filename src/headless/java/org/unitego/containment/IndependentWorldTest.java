@@ -42,6 +42,9 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.attachment.AttachmentHolder;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -59,6 +62,8 @@ import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.ResourceDamageEvent.Resource;
 import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.combat.DangerRating;
+import org.unitego.seedoflight.api.combat.DangerRating.Grade;
 import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.combat.Remains;
@@ -498,12 +503,15 @@ class IndependentWorldTest {
 		assertEquals(190, fruit.getMaxHealth());
 		for (var type : List.of(Violet.FRUIT, Violet.SHRINE)) {
 			var egg = BuiltInRegistries.ITEM.getOptional(type.getId().withSuffix("_spawn_egg")).orElseThrow();
-			assertSame(type.get(), SpawnEggItem.getType(new ItemStack(egg)));
+			var stack = new ItemStack(egg);
+			assertSame(type.get(), SpawnEggItem.getType(stack));
+			assertEquals(type == Violet.FRUIT ? Grade.TETH : Grade.HE, DangerRating.get(stack).orElseThrow());
 		}
 		var position = Vec3.atBottomCenterOf(CORE.above(6));
 		fruit.setNoGravity(true);
 		fruit.setPos(position);
 		assertTrue(level.addFreshEntity(fruit));
+		assertEquals(Grade.TETH, DangerRating.get(fruit).orElseThrow());
 		var target = EntityType.COW.create(level, EntitySpawnReason.COMMAND);
 		assertNotNull(target);
 		target.setNoAi(true);
@@ -533,6 +541,7 @@ class IndependentWorldTest {
 		fruit.discard();
 		saved.putInt("AttacksRemaining", 0);
 		var restored = assertInstanceOf(Violet.class, restore(level, Violet.FRUIT.get(), saved));
+		assertEquals(Grade.TETH, DangerRating.get(restored).orElseThrow());
 		assertTrue(level.addFreshEntity(restored));
 		assertEquals(meleeTicks, EntitySkillCooldownClock.remaining(restored, melee));
 		assertEquals(barrageTicks, EntitySkillCooldownClock.remaining(restored, barrage));
@@ -549,6 +558,40 @@ class IndependentWorldTest {
 		target.discard();
 		server.tick(1);
 		assertEquals(initial, space.size());
+		checkShrineDanger(level, shrine, position);
+	}
+
+	private static void checkShrineDanger(ServerLevel level, Violet shrine, Vec3 position) {
+		shrine.setPos(position);
+		var legacy = restore(level, Violet.SHRINE.get(), snapshot(level, shrine));
+		NeoForge.EVENT_BUS.post(new EntityJoinLevelEvent(legacy, level, true));
+		assertTrue(DangerRating.get(legacy).isEmpty());
+		assertFalse(snapshot(level, legacy).getCompoundOrEmpty(AttachmentHolder.ATTACHMENTS_NBT_KEY)
+				.contains("lobecorp:danger_level"));
+
+		assertTrue(level.addFreshEntity(shrine));
+		assertEquals(Grade.HE, DangerRating.get(shrine).orElseThrow());
+		var saved = snapshot(level, shrine);
+		shrine.discard();
+		var state = dangerState(saved);
+		assertTrue(state.getBooleanOr("initialized", false));
+		assertEquals("he", state.getStringOr("level", ""));
+		state.putString("level", "waw");
+		var overridden = restore(level, Violet.SHRINE.get(), saved);
+		assertTrue(level.addFreshEntity(overridden));
+		assertEquals(Grade.WAW, DangerRating.get(overridden).orElseThrow());
+		overridden.discard();
+		state.remove("level");
+		var cleared = restore(level, Violet.SHRINE.get(), saved);
+		assertTrue(level.addFreshEntity(cleared));
+		assertTrue(DangerRating.get(cleared).isEmpty());
+		assertEquals(state, dangerState(snapshot(level, cleared)));
+		cleared.discard();
+	}
+
+	private static CompoundTag dangerState(CompoundTag saved) {
+		return saved.getCompound(AttachmentHolder.ATTACHMENTS_NBT_KEY).orElseThrow()
+				.getCompound("lobecorp:danger_level").orElseThrow().getCompound("state").orElseThrow();
 	}
 
 	private static void checkLegacyProxy(ServerLevel level) {
