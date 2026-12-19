@@ -99,6 +99,8 @@ class IndependentWorldTest {
 			var nether = server.getLevel(Level.NETHER);
 			assertNotNull(nether);
 			server.loadTickingChunk(nether, CORE);
+			checkSweeperReassembly(server);
+			checkResourceRecovery(server);
 			checkWarp(server);
 			checkViolet(server);
 			checkShieldPools(level);
@@ -337,6 +339,67 @@ class IndependentWorldTest {
 		entity.load(TagValueInput.create(report, level.registryAccess(), tag));
 		assertTrue(report.isEmpty());
 		return entity;
+	}
+
+	private static void checkSweeperReassembly(HeadlessTestServer server) {
+		var level = server.overworld();
+		var origin = Vec3.atBottomCenterOf(CORE.above(8));
+		var original = assertInstanceOf(Sweeper.class, Sweeper.TYPE.get().create(level, EntitySpawnReason.COMMAND));
+		original.setPos(origin);
+		original.setNoGravity(true);
+		assertTrue(level.addFreshEntity(original));
+		var identity = original.getUUID();
+		original.remove(Entity.RemovalReason.KILLED);
+		var bodies = level.getEntitiesOfClass(Remains.class, original.getBoundingBox().inflate(2));
+		assertEquals(1, bodies.size());
+		var body = bodies.getFirst();
+		body.setNoGravity(true);
+		assertTrue(body.represents(Sweeper.TYPE.get()));
+		var workers = new ArrayList<Sweeper>();
+		for (int offset : new int[]{-1, 1}) {
+			var worker = assertInstanceOf(Sweeper.class, Sweeper.TYPE.get().create(level, EntitySpawnReason.COMMAND));
+			worker.setPos(origin.add(offset, 0, 0));
+			worker.setNoGravity(true);
+			worker.setBiomass(5);
+			assertTrue(level.addFreshEntity(worker));
+			workers.add(worker);
+		}
+		server.tick(16);
+		assertNull(level.getEntity(identity));
+		assertTrue(body.isAlive());
+		server.tick(20);
+		var revived = assertInstanceOf(Sweeper.class, level.getEntity(identity));
+		assertTrue(body.isRemoved());
+		assertEquals(2.5F, revived.getHealth());
+		assertEquals(7.5F, workers.getFirst().biomass() + workers.getLast().biomass());
+		assertEquals(3, level.getEntitiesOfClass(Sweeper.class, original.getBoundingBox().inflate(5)).size());
+		workers.forEach(Entity::discard);
+		revived.discard();
+	}
+
+	private static void checkResourceRecovery(HeadlessTestServer server) {
+		var level = server.overworld();
+		var target = assertInstanceOf(Mob.class, EntityType.COW.create(level, EntitySpawnReason.COMMAND));
+		target.setNoAi(true);
+		target.setNoGravity(true);
+		target.setPos(Vec3.atBottomCenterOf(CORE.above(8)));
+		assertTrue(level.addFreshEntity(target));
+		float limit = target.getMaxHealth() * 0.5F;
+		assertEquals(limit, CombatResources.balance(target, Resource.SPIRIT));
+		assertEquals(limit, CombatResources.balance(target, Resource.SOUL));
+		target.getAttribute(CombatAttributes.RATIONALITY_RECOVERY_DELAY).setBaseValue(0.25);
+		target.getAttribute(CombatAttributes.RATIONALITY_RECOVERY_INTERVAL).setBaseValue(0.5);
+		CombatResources.resolve(target, Map.of(Channel.SPIRIT, 3F));
+		server.tick(4);
+		assertEquals(limit - 3, CombatResources.balance(target, Resource.SPIRIT));
+		server.tick(1);
+		float recovered = limit - 3 + 1 + limit * 0.01F;
+		assertEquals(recovered, CombatResources.balance(target, Resource.SPIRIT), 1e-5F);
+		server.tick(9);
+		assertEquals(recovered, CombatResources.balance(target, Resource.SPIRIT), 1e-5F);
+		server.tick(1);
+		assertEquals(recovered + 1 + limit * 0.01F, CombatResources.balance(target, Resource.SPIRIT), 1e-5F);
+		target.discard();
 	}
 
 	private static void checkViolet(HeadlessTestServer server) {
