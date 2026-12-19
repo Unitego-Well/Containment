@@ -39,6 +39,7 @@ import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.combat.CommandSkills;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.List;
@@ -64,14 +65,16 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	private static final Identifier BURST_SKILL = Identifier.parse("lobecorp:fruit_self_destruct");
 	private int remaining = 3;
 	private int recovery;
-	private int barrageCooldown = 100;
 	private Identifier casting;
 	private UUID victim;
 	private int windup;
 	private float interrupted;
 	private int nextStep;
 
-	private Violet(EntityType<Violet> type, Level level) { super(type, level); }
+	private Violet(EntityType<Violet> type, Level level) {
+		super(type, level);
+		if (type == FRUIT.get() && !level.isClientSide()) EntitySkillCooldownClock.set(this, BARRAGE, 100);
+	}
 
 	private static DeferredHolder<SoundEvent, SoundEvent> sound(String path) {
 		return SOUNDS.register("entity.violet." + path, id -> SoundEvent.createVariableRangeEvent(id));
@@ -94,7 +97,9 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	}
 
 	private static AttributeSupplier attributes(boolean shrine) {
-		return Mob.createMobAttributes().add(Attributes.MAX_HEALTH, shrine ? 350 : 190)
+		var builder = Mob.createMobAttributes();
+		if (!shrine) builder.add(CombatAttributes.SKILL_COOLDOWN_SPEED);
+		return builder.add(Attributes.MAX_HEALTH, shrine ? 350 : 190)
 				.add(Attributes.ATTACK_DAMAGE, shrine ? 7 : 3).add(Attributes.MOVEMENT_SPEED, shrine ? 0 : 0.3)
 				.add(Attributes.FOLLOW_RANGE, 32).add(Attributes.KNOCKBACK_RESISTANCE, 1)
 				.add(Attributes.ATTACK_KNOCKBACK, shrine ? 1 : 0).add(Attributes.GRAVITY, shrine ? 0.1 : 0.08)
@@ -134,16 +139,21 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 				&& !CombatRelations.get(world.getServer()).allied(getUUID(), target.getUUID());
 	}
 
+	private int remainingTicks(Identifier skill) {
+		return Math.clamp(EntitySkillCooldownClock.remaining(this, skill), recovery, Integer.MAX_VALUE);
+	}
+
 	@Override public List<Offer> commandSkills() {
 		if (shrine()) return List.of();
-		if (remaining == 0) return List.of(new Offer(BURST_SKILL, false, recovery));
-		return List.of(new Offer(ATTACK, true, recovery), new Offer(BARRAGE, true, Math.max(recovery, barrageCooldown)));
+		if (remaining == 0) return List.of(new Offer(BURST_SKILL, false, remainingTicks(BURST_SKILL)));
+		return List.of(new Offer(ATTACK, true, remainingTicks(ATTACK)), new Offer(BARRAGE, true, remainingTicks(BARRAGE)));
 	}
 
 	@Override public boolean commandSkill(Identifier id, Mob target) { return begin(id, target); }
 
 	private boolean begin(Identifier id, LivingEntity target) {
-		if (shrine() || !isAlive() || isNoAi() || ResourceBreaks.preventsCombat(this) || recovery > 0 || !(level() instanceof ServerLevel)) return false;
+		if (shrine() || !isAlive() || isNoAi() || ResourceBreaks.preventsCombat(this)
+				|| remainingTicks(id) > 0 || !(level() instanceof ServerLevel)) return false;
 		if (remaining == 0) {
 			if (!BURST_SKILL.equals(id)) return false;
 			windup = 100;
@@ -152,11 +162,11 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 			victim = null;
 		} else {
 			boolean ranged = BARRAGE.equals(id);
-			if (ranged ? barrageCooldown > 0 : !ATTACK.equals(id)) return false;
+			if (!ranged && !ATTACK.equals(id)) return false;
 			if (!valid(target) || !hasLineOfSight(target) || distanceTo(target) > (ranged ? 10 : 3.5)) return false;
 			windup = ranged ? 40 : 15;
 			recovery = ranged ? 41 : 35;
-			if (ranged) barrageCooldown = 100;
+			EntitySkillCooldownClock.set(this, id, ranged ? 100 : 35);
 			victim = target.getUUID();
 		}
 		casting = id;
@@ -170,7 +180,6 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 		if (target != null) getLookControl().setLookAt(target);
 		if (shrine()) return;
 		if (recovery > 0) recovery--;
-		if (barrageCooldown > 0) barrageCooldown--;
 		if (ResourceBreaks.preventsCombat(this)) {
 			casting = null;
 			victim = null;

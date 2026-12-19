@@ -57,6 +57,8 @@ import org.junit.jupiter.api.Test;
 import org.unitego.containment.conductor.ConductorData;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.combat.Remains;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
 import org.unitego.seedoflight.api.containment.FacilityService;
@@ -1072,6 +1074,28 @@ class FacilityServiceTest {
 		assertFalse(ConductorPanel.validSelection(roster, List.of(staff, staff)));
 		assertFalse(ConductorPanel.validSelection(roster, List.of(UUID.randomUUID())));
 		assertFalse(ConductorPanel.validSelection(List.of(other), roster));
+	}
+
+	@Test
+	void fruitOrdersUseTheSavedCooldownAndRejectAnotherOrderDuringWindup() {
+		var fruit = mock(Violet.class);
+		var burst = Identifier.parse("lobecorp:fruit_self_destruct");
+		var attack = Identifier.parse("lobecorp:fruit_attack");
+		var navigation = mock(PathNavigation.class);
+		when(fruit.getNavigation()).thenReturn(navigation);
+		when(fruit.level()).thenReturn(level);
+		when(fruit.isAlive()).thenReturn(true);
+		doReturn(Violet.FRUIT.get()).when(fruit).getType();
+		when(fruit.commandSkills()).thenCallRealMethod();
+		when(fruit.commandSkill(any(), any())).thenCallRealMethod();
+		when(fruit.getExistingDataOrNull(CombatAttachments.SKILL_COOLDOWNS)).thenReturn(Map.of(burst, 12L, attack, 35L));
+		assertEquals(List.of(new Offer(burst, false, 12)), CommandSkills.available(fruit));
+		assertFalse(fruit.commandSkill(burst, fruit));
+		when(fruit.getExistingDataOrNull(CombatAttachments.SKILL_COOLDOWNS)).thenReturn(Map.of(attack, 35L));
+		assertTrue(fruit.commandSkill(burst, fruit));
+		assertFalse(fruit.commandSkill(burst, fruit));
+		assertEquals(List.of(new Offer(burst, false, 102)), CommandSkills.available(fruit));
+		verify(navigation).stop();
 	}
 
 	@Test
