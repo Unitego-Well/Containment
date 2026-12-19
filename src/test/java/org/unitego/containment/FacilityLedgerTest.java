@@ -145,6 +145,31 @@ class FacilityLedgerTest {
 		return new RoomOccupancy(new StationNode.Link(position, UUID.randomUUID()), UUID.randomUUID(), UUID.randomUUID(), 1, false);
 	}
 
+	@Test void researchDeduplicatesRoomsAndKeepsOnlyEarnedHistoryAfterRelease() {
+		var first = room(0);
+		var second = room(1);
+		for (var entry : List.of(first, second)) {
+			ledger.occupy(facility, new RoomOccupancy(entry.core(), entry.specimen(), entry.entity(),
+					entry.revision(), false, Optional.of(SPECIES)));
+		}
+		var separate = ledger.create(owner);
+		var stages = List.of(new WorkProgram.Stage(FIRST, 0, List.of()), new WorkProgram.Stage(LAST, 0, List.of(RECIPE)));
+		assertEquals(List.of(SPECIES), ledger.researchSpecies(owner, facility));
+		assertTrue(ledger.researchSpecies(UUID.randomUUID(), facility).isEmpty());
+		assertTrue(ledger.researchSpecies(owner, separate).isEmpty());
+		assertFalse(ledger.unlock(owner, separate, SPECIES, stages, FIRST));
+		var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+		var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertTrue(restored.releaseRoom(facility, restored.occupancy(facility, first.core().unit())));
+		assertTrue(restored.unlock(owner, facility, SPECIES, stages, FIRST));
+		assertTrue(restored.releaseRoom(facility, restored.occupancy(facility, second.core().unit())));
+		assertEquals(List.of(SPECIES), restored.researchSpecies(owner, facility));
+		assertTrue(restored.unlock(owner, facility, SPECIES, stages, LAST));
+		assertEquals(List.of(SPECIES), restored.blueprintSpecies(owner, facility));
+		assertTrue(restored.blueprintSpecies(owner, separate).isEmpty());
+		assertTrue(restored.blueprintSpecies(UUID.randomUUID(), facility).isEmpty());
+	}
+
 	@Test void admissionCountsOccupiedUnitsAcrossDimensionsAndKeepsStaleReleasesHarmless() {
 		var other = ledger.create(owner);
 		var spare = ledger.create(owner);

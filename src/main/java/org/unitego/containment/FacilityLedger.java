@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 final class FacilityLedger extends SavedData {
@@ -110,6 +111,22 @@ final class FacilityLedger extends SavedData {
 		}
 
 		Research research(Identifier species) { return research.getOrDefault(species, Research.EMPTY); }
+
+		Set<Identifier> researchSpecies() {
+			var species = new TreeSet<>(research.keySet());
+			intake.collectSpecies(species);
+			for (var room : rooms.values()) {
+				if (room.vacant()) continue;
+				if (room.species().isPresent()) {
+					species.add(room.species().get());
+					continue;
+				}
+				var breach = incidents.escaped(room.entity());
+				if (breach == null) breach = incidents.recall(room.entity(), room.core().position());
+				if (breach != null && breach.matches(room)) species.add(breach.species());
+			}
+			return species;
+		}
 	}
 
 	static final Codec<FacilityLedger> CODEC = Codec.unboundedMap(UUIDUtil.STRING_CODEC, Account.CODEC)
@@ -421,7 +438,8 @@ final class FacilityLedger extends SavedData {
 			if (account.recovery.closed(link.unit()) || breach != null) return false;
 			var previous = account.rooms.get(link.unit());
 			if (previous == null) return !containsEntity(claim.entity());
-			return previous.equals(new RoomOccupancy(link, specimen, claim.entity(), claim.version(), false));
+			return previous.matches(new RoomOccupancy(link, specimen, claim.entity(), claim.version(), false,
+					Optional.of(claim.species())));
 		}
 		if (breach == null || !breach.specimen().equals(specimen) || !breach.species().equals(claim.species())) return false;
 		var previous = roomForEntity(claim.facility(), specimen, claim.entity());
@@ -497,6 +515,16 @@ final class FacilityLedger extends SavedData {
 		account.intake.clear();
 		setDirty();
 		return true;
+	}
+
+	List<Identifier> researchSpecies(UUID owner, UUID id) {
+		var account = owned(owner, id);
+		return account == null ? List.of() : List.copyOf(account.researchSpecies());
+	}
+
+	List<Identifier> blueprintSpecies(UUID owner, UUID id) {
+		var account = owned(owner, id);
+		return account == null ? List.of() : account.research.keySet().stream().sorted().toList();
 	}
 
 	Set<Identifier> archives(UUID owner, UUID id) {
@@ -720,7 +748,7 @@ final class FacilityLedger extends SavedData {
 
 	boolean unlock(UUID supervisor, UUID id, Identifier species, List<WorkProgram.Stage> stagesInOrder, Identifier requested) {
 		var account = owned(supervisor, id);
-		if (account == null) return false;
+		if (account == null || !account.research.containsKey(species) && !account.researchSpecies().contains(species)) return false;
 		var previous = account.research(species);
 		for (var stage : stagesInOrder) {
 			if (previous.stages.contains(stage.id())) continue;

@@ -78,6 +78,10 @@ import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.ToolProgram;
+
+import org.unitego.seedoflight.api.containment.ResearchBlueprint;
+import org.unitego.seedoflight.api.containment.WorkProgram;
+
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.ByteArrayInputStream;
@@ -1374,6 +1378,131 @@ class FacilityServiceTest {
 			click(buy);
 			assertTrue(slots[0].is(Items.DIAMOND));
 			assertEquals(4, service.progress(player, core.facility(), COW).orElseThrow().settledEnergy());
+		}
+
+		@Test
+		void oldRoomGetsItsSpeciesOnLoadAndAStaleFreeToolUnlockCannotFollowRelease() {
+			reload(8);
+			var tools = ToolPrograms.current(server);
+			var data = pack("containment/tool_programs", COW, """
+					{"mode":"INSTANT","duration_ticks":0,"heal":2,
+					 "research_stages":[{"id":"extra:observe","points":0}]}
+					""");
+			tools.apply(tools.prepare(data, null), data, null);
+			var second = place(FacilityBlocks.CORE.get(), new BlockPos(7, 1, 0));
+			bind(second);
+			assertTrue(second.assign(specimen, service, 0));
+			var ledger = FacilityLedger.get(server);
+			var facility = core.facility();
+			var room = ledger.occupancy(facility, second.link().unit());
+			ledger.occupy(facility, new RoomOccupancy(room.core(), room.specimen(), room.entity(), room.revision(), false));
+			assertTrue(ledger.researchSpecies(worker, facility).isEmpty());
+			second.onLoad();
+			assertEquals(List.of(COW), ledger.researchSpecies(worker, facility));
+			choice(console, 0);
+			var stale = choice(console, panel.actions().size() - 1);
+			assertTrue(second.release(player, service));
+			click(stale);
+			assertTrue(ledger.researchSpecies(worker, facility).isEmpty());
+			assertTrue(ledger.archives(worker, facility).isEmpty());
+			assertTrue(second.assign(specimen, service, 0));
+			choice(console, 0);
+			click(choice(console, panel.actions().size() - 1));
+			assertTrue(ledger.archives(worker, facility).contains(STAGE));
+		}
+
+		@Test
+		void consoleUnlocksArmorAcrossRoomsAndBenchRetainsTheBlueprintAfterSealing() {
+			boolean catalog = ModList.get().isLoaded("ego_abnormalities");
+			boolean equipment = catalog && ModList.get().isLoaded("ego_equipment");
+			var queen = Identifier.parse(catalog ? "lobecorp:the_queen_of_hatred" : "minecraft:pig");
+			var teddy = catalog ? Identifier.parse("lobecorp:happy_teddy_bear") : COW;
+			var suit = Identifier.parse(equipment ? "lobecorp:bear_paws_suit" : "minecraft:iron_chestplate");
+			var management = teddy.withSuffix("/management");
+			if (!catalog) {
+				var stages = List.of(new WorkProgram.Stage(teddy.withSuffix("/identity"), 15, List.of()),
+						new WorkProgram.Stage(teddy.withSuffix("/preferences"), 8, List.of()),
+						new WorkProgram.Stage(management, 15, List.of(suit)));
+				WorkPrograms.current(server).apply(Map.of(queen, service.program(COW).orElseThrow(),
+						teddy, new WorkProgram(15, Map.of(TYPE, 1D), stages, 1, 1, true)), null, null);
+			}
+			if (!equipment) {
+				var copper = new ResearchBlueprint.Material(Identifier.parse("minecraft:copper_ingot"), 12);
+				var recipe = new ResearchBlueprint(teddy, suit, 48, List.of(copper), Optional.of(management), true);
+				var blueprints = new Blueprints(ITEMS);
+				blueprints.apply(Map.of(suit, recipe), null, null);
+				doReturn(blueprints).when(managers).getListener(Blueprints.KEY);
+			}
+
+			var teddyRoom = core;
+			var anchor = place(FacilityBlocks.CORE.get(), new BlockPos(7, 1, 0));
+			bind(anchor);
+			core = anchor;
+			bind(console);
+			bind(bench);
+			assertSame(anchor, console.core(player));
+			assertSame(anchor, bench.core(player));
+			var other = mock(LivingEntity.class);
+			when(other.getUUID()).thenReturn(UUID.randomUUID());
+			when(other.isAlive()).thenReturn(true);
+			when(other.getPersistentData()).thenReturn(new CompoundTag());
+			doReturn(BuiltInRegistries.ENTITY_TYPE.getOptional(queen).orElseThrow()).when(other).getType();
+			doReturn(BuiltInRegistries.ENTITY_TYPE.getOptional(teddy).orElseThrow()).when(specimen).getType();
+			assertTrue(anchor.assign(other, service, 0));
+			assertTrue(teddyRoom.assign(specimen, service, 0));
+			var ledger = FacilityLedger.get(server);
+			var facility = anchor.facility();
+			assertEquals(List.of(teddy, queen), ledger.researchSpecies(worker, facility));
+			assertTrue(ledger.begin(worker, facility, 47));
+			var program = service.program(teddy).orElseThrow();
+			for (int round = 0; round < 3; round++) assertTrue(ledger.award(worker, facility, teddy, program, 15));
+			assertTrue(ledger.convert(worker, facility, 2));
+			assertTrue(ledger.settle(worker, facility));
+			for (var stage : program.stages().subList(0, 3)) {
+				choice(console, 0);
+				var unlock = choice(console, panel.actions().size() - 2);
+				click(unlock);
+				click(unlock);
+				assertTrue(service.progress(player, facility, teddy).orElseThrow().unlockedStages().contains(stage.id()));
+			}
+			assertEquals(7, service.progress(player, facility, teddy).orElseThrow().researchPoints());
+			assertTrue(service.progress(player, facility, queen).orElseThrow().unlockedStages().isEmpty());
+			var quote = service.available(player, facility, teddy).get(suit);
+			assertNotNull(quote);
+			slots[0] = stack(Items.COPPER_INGOT, 12);
+			click(choice(bench, 0));
+			assertEquals(47, service.progress(player, facility, teddy).orElseThrow().settledEnergy());
+			assertTrue(slots[0].is(Items.COPPER_INGOT));
+			assertEquals(12, slots[0].getCount());
+			verify(inventory, never()).removeItem(anyInt(), anyInt());
+
+			var separate = ledger.create(worker);
+			assertTrue(ledger.begin(worker, separate, 48));
+			assertTrue(ledger.convert(worker, separate, 48));
+			assertTrue(ledger.settle(worker, separate));
+			assertTrue(service.available(player, separate, teddy).isEmpty());
+			assertFalse(service.manufacture(player, separate, suit, quote));
+			assertTrue(ledger.begin(worker, facility, 1));
+			assertTrue(ledger.convert(worker, facility, 1));
+			assertTrue(ledger.settle(worker, facility));
+			var buy = choice(bench, 0);
+			click(buy);
+			click(buy);
+			verify(inventory).removeItem(0, 12);
+			assertEquals(suit, BuiltInRegistries.ITEM.getKey(slots[0].getItem()));
+			assertEquals(1, slots[0].getCount());
+			assertEquals(0, service.progress(player, facility, teddy).orElseThrow().settledEnergy());
+			assertEquals(48, service.progress(player, separate, teddy).orElseThrow().settledEnergy());
+
+			doReturn(RegistryAccess.EMPTY).when(level).registryAccess();
+			doReturn(List.of(level)).when(server).getAllLevels();
+			when(inventory.getFreeSlot()).thenReturn(4);
+			assertTrue(SpecimenIntake.seal(player, teddyRoom));
+			assertNull(teddyRoom.claim());
+			assertEquals(quote, service.available(player, facility, teddy).get(suit));
+			assertTrue(anchor.release(player, service));
+			choice(bench, 0);
+			assertEquals(1, panel.actions().size());
 		}
 
 		@Test

@@ -2,8 +2,10 @@ package org.unitego.containment;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.dialog.ActionButton;
@@ -22,6 +24,7 @@ import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkProgram;
 import org.unitego.seedoflight.api.virtue.VirtueType;
 import org.unitego.seedoflight.api.virtue.Virtues;
@@ -33,7 +36,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 final class StationDialogs {
 	private static final Identifier CLICK = Identifier.fromNamespaceAndPath(Containment.ID, "station");
@@ -148,13 +150,18 @@ final class StationDialogs {
 
 		void populate(ServerPlayer actor, StationBlock.Kind kind, StationNode core, FacilityService service, Progress state) {
 			line(text("energy", state.pendingEnergy(), state.target(), state.settledEnergy()));
+			if (kind == StationBlock.Kind.BENCH) {
+				bench(actor, core.facility(), service);
+				return;
+			}
 			var species = species(core);
 			if (core.claim() != null) {
-				line(text("specimen", species.toString(), state.researchPoints()));
+				var name = specimenName(species, state);
+				if (kind != StationBlock.Kind.CONSOLE) line(text("specimen", name, state.researchPoints()));
 				if (core.counter() > 0) line(text("counter", core.counter()));
 				var server = actor.level().getServer();
 				long deadline = FacilityLedger.get(server).deadline(core.facility(), core.link().unit());
-				if (deadline > 0) line(text("meltdown", species.toString(), Math.max(0, deadline - server.overworld().getGameTime() + 19) / 20));
+				if (deadline > 0) line(text("meltdown", name, Math.max(0, deadline - server.overworld().getGameTime() + 19) / 20));
 			} else if (core.recovering()) line(text("recovering"));
 			else if (kind != StationBlock.Kind.CONSOLE) line(text("empty"));
 			switch (kind) {
@@ -180,6 +187,7 @@ final class StationDialogs {
 					choices.add(new Choice(text("hire", FacilitySettings.get(actor.level().getServer()).hireEmeralds()),
 							(player, api, node, input) -> report(player, Employees.hire(player, station, node.facility()))));
 					intake(actor, core);
+					facilityResearch(actor, core.facility(), service);
 					training(actor);
 				}
 				case ARCHIVE -> {
@@ -196,19 +204,39 @@ final class StationDialogs {
 				case TERMINAL -> {
 					if (core.claim() != null) terminal(actor, core, service, state, species);
 				}
-				case BENCH -> {
-					if (core.claim() == null) return;
-					var recipes = service.available(actor, core.facility(), species);
-					if (recipes.isEmpty()) line(text("no_recipes"));
-					recipes.forEach((id, recipe) -> {
-						var materials = recipe.ingredients().stream().map(item -> item.count() + " × " + item.item())
-								.collect(Collectors.joining(", "));
-						line(text("cost", recipe.output().toString(), recipe.energy(), materials));
-						choices.add(new Choice(text("craft", recipe.output().toString()), (player, api, node, input) ->
-								report(player, api.manufacture(player, node.facility(), id, recipe))));
-					});
-				}
 			}
+		}
+
+		private void facilityResearch(ServerPlayer actor, UUID facility, FacilityService service) {
+			var ledger = FacilityLedger.get(actor.level().getServer());
+			for (var species : ledger.researchSpecies(actor.getUUID(), facility)) {
+				var stages = service.program(species).map(WorkProgram::stages)
+						.or(() -> service.tool(species).map(ToolProgram::stages)).orElse(List.of());
+				if (stages.isEmpty()) continue;
+				var state = service.progress(actor, facility, species).orElse(null);
+				if (state == null) continue;
+				line(text("specimen", specimenName(species, state), state.researchPoints()));
+				research(stages, species, state);
+			}
+		}
+
+		private void bench(ServerPlayer actor, UUID facility, FacilityService service) {
+			var ledger = FacilityLedger.get(actor.level().getServer());
+			for (var species : ledger.blueprintSpecies(actor.getUUID(), facility)) {
+				service.available(actor, facility, species).forEach((id, recipe) -> {
+					var materials = recipe.ingredients().stream().<Component>map(item ->
+							Component.literal(item.count() + " × ").append(itemName(item.item()))).toList();
+					var output = itemName(recipe.output()).copy().append(" · " + recipe.output());
+					line(text("cost", output, recipe.energy(), ComponentUtils.formatList(materials, Component.literal(", "))));
+					choices.add(new Choice(text("craft", output), (player, api, node, input) ->
+							report(player, api.manufacture(player, node.facility(), id, recipe))));
+				});
+			}
+			if (choices.isEmpty()) line(text("no_recipes"));
+		}
+
+		private static Component itemName(Identifier item) {
+			return Component.translatable(BuiltInRegistries.ITEM.getValue(item).getDescriptionId());
 		}
 
 		private void intake(ServerPlayer actor, StationNode core) {
@@ -318,12 +346,42 @@ final class StationDialogs {
 			research(program.stages(), species, state);
 		}
 
+		private static Component specimenName(Identifier species, Progress state) {
+			if (species.getNamespace().equals("lobecorp") && !state.unlockedStages().contains(species.withSuffix("/identity"))) {
+				return Component.translatableWithFallback(species.toLanguageKey("abnormality") + ".code", "???");
+			}
+			return Component.translatableWithFallback(species.toLanguageKey("entity"), species.toString());
+		}
+
 		private void research(List<WorkProgram.Stage> stages, Identifier species, Progress state) {
-			stages.stream().filter(stage -> !state.unlockedStages().contains(stage.id())).findFirst().ifPresent(stage -> {
-				line(text("stage", stage.id().toString(), stage.points()));
-				choices.add(new Choice(text("unlock"), (player, api, node, input) ->
+			int number = 0;
+			for (var stage : stages) {
+				number++;
+				if (state.unlockedStages().contains(stage.id())) {
+					disclose(species, stage.id());
+					continue;
+				}
+				line(text("stage", number, stage.points()));
+				var label = text("unlock_species", specimenName(species, state), stage.points());
+				choices.add(new Choice(label, (player, api, node, input) ->
 						report(player, api.unlock(player, node.facility(), species, stage.id()))));
-			});
+				break;
+			}
+		}
+
+		private void disclose(Identifier species, Identifier stage) {
+			var prefix = species.getPath() + "/";
+			if (!species.getNamespace().equals("lobecorp") || !stage.getNamespace().equals(species.getNamespace())
+					|| !stage.getPath().startsWith(prefix)) {
+				line(text("disclosed", stage.toString()));
+				return;
+			}
+			var section = stage.getPath().substring(prefix.length());
+			if (section.equals("identity")) return;
+			var key = species.toLanguageKey("abnormality") + ".research." + section;
+			line(text("disclosed", Component.translatableWithFallback(key + ".title", stage.toString())));
+			line(Component.translatableWithFallback(key + ".details", ""));
+			if (section.equals("escape_weapons")) line(Component.translatableWithFallback(key + ".relations", ""));
 		}
 
 		private static boolean report(ServerPlayer actor, boolean success) {

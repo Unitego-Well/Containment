@@ -114,6 +114,7 @@ final class Intake {
 	}
 	boolean consume(Egg egg) { return eggs.remove(egg.specimen, egg); }
 	Egg egg(UUID specimen) { return eggs.get(specimen); }
+	void collectSpecies(Set<Identifier> species) { eggs.values().forEach(egg -> species.add(egg.species())); }
 	boolean admit(Egg egg) { return eggs.putIfAbsent(egg.specimen, egg) == null; }
 	void recover(Egg egg) {
 		if (!admit(egg)) throw new IllegalStateException("Duplicate recovery ticket");

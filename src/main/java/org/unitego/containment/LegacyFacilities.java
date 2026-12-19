@@ -96,11 +96,13 @@ final class LegacyFacilities extends SavedData {
 			var binding = unit == null ? null : units.get(unit);
 			long revision = record.getLongOr("claim_version", -1);
 			var entity = record.read("entity", UUIDUtil.CODEC).orElse(reviving ? specimen : null);
+			var species = record.read("definition", Identifier.CODEC);
 			if (unit == null || binding == null || position == null || entity == null || revision < 0 || revision == Long.MAX_VALUE
-					|| record.read("definition", Identifier.CODEC).isEmpty() || record.getIntOr("qliphoth", -1) < 0
+					|| species.isEmpty() || record.getIntOr("qliphoth", -1) < 0
 					|| binding.read("position", GlobalPos.CODEC).filter(position::equals).isEmpty()
 					|| binding.read("facility", UUIDUtil.CODEC).filter(facility::equals).isEmpty()) return;
-			var entry = new RoomOccupancy(new StationNode.Link(position, unit), specimen, entity, revision, false);
+			var entry = new RoomOccupancy(new StationNode.Link(position, unit), specimen, entity, revision, false,
+					"BREACHED".equals(state) ? Optional.empty() : species);
 			if (occupied.putIfAbsent(unit, entry) != null) conflicts.add(unit);
 		});
 		conflicts.forEach(occupied::remove);

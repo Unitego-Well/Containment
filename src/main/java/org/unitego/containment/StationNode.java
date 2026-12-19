@@ -144,7 +144,9 @@ final class StationNode extends BlockEntity {
 		else if (breached != null) entity = breached;
 		else if (recovery != null && !recovery.relocating()) entity = recovery.entity().orElse(recovery.specimen());
 		else return null;
-		return new RoomOccupancy(link(), specimenId == null ? entity : specimenId, entity, version, false);
+		var species = claim != null ? claim.species() : recovery == null ? null : recovery.species();
+		return new RoomOccupancy(link(), specimenId == null ? entity : specimenId, entity, version, false,
+				Optional.ofNullable(species));
 	}
 
 	private void reconcile(ServerLevel world) {
@@ -164,8 +166,11 @@ final class StationNode extends BlockEntity {
 			} else if (!ledger.restoreRoom(owner, facility, entry)) {
 				clearOccupant();
 			}
-		} else if (!known.equals(entry) && !applyRecall(ledger)) {
+		} else if (!known.matches(entry) && !applyRecall(ledger)) {
+
 			clearOccupant();
+		} else if (!known.equals(entry)) {
+			ledger.occupy(facility, entry);
 		}
 	}
 
@@ -267,7 +272,8 @@ final class StationNode extends BlockEntity {
 		var tag = specimen.getPersistentData();
 		var identity = SpecimenIntake.specimenId(specimen);
 		if (identity == null) return false;
-		var next = new RoomOccupancy(link(), identity, specimen.getUUID(), last + 1, false);
+		var next = new RoomOccupancy(link(), identity, specimen.getUUID(), last + 1, false, Optional.of(species));
+
 		if (breached != null && !breached.equals(specimen.getUUID())) return false;
 		if (!ledger.canAdmit(owner, facility, next, LegacyFacilities.read(server))) return false;
 		var breach = ledger.incidents(facility).escaped(specimen.getUUID());
@@ -278,7 +284,12 @@ final class StationNode extends BlockEntity {
 		ledger.occupy(facility, next);
 		specimenId = identity;
 		if (breach != null) ledger.suppress(facility, specimen.getUUID(), FacilitySettings.get(server).incidents().birdResearch());
+		else if (tag.getBooleanOr("containment:breached", false)) {
+			var issuer = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+			if (issuer != null) FacilityLedger.get(world.getServer()).suppress(issuer, specimen.getUUID(), FacilitySettings.get(world.getServer()).incidents().birdResearch());
+		}
 		claim = new Claim(specimen.getUUID(), species);
+
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		tag.store("containment:specimen", UUIDUtil.CODEC, specimenId);
