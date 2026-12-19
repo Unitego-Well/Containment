@@ -44,6 +44,13 @@ final class FacilityRoom {
 		return doors.stream().min(Comparator.comparingDouble(door -> door.distToCenterSqr(position))).orElseThrow();
 	}
 
+	List<BlockPos> entrances(Vec3 position) {
+		return doors.stream().sorted(Comparator.comparingDouble((BlockPos door) -> door.distToCenterSqr(position))
+				.thenComparing(BlockPos::compareTo)).toList();
+	}
+
+	boolean hasDoor(BlockPos position) { return doors.contains(position); }
+
 	boolean nearDoor(Vec3 position, int distance) {
 		for (var door : doors) if (door.closerToCenterThan(position, distance)) return true;
 		return false;

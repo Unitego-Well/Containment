@@ -110,7 +110,12 @@ class AirlockBlock extends DoorBlock implements EntityBlock {
 	}
 
 	boolean openFor(ServerLevel level, BlockPos lower, BlockState state, int duration) {
-		if (!complete(level, lower, state) || level.getBlockEntity(lower) instanceof DoorAccess access && !access.canOpen(level)) return false;
+		return openFor(level, lower, state, duration, null);
+	}
+
+	boolean openFor(ServerLevel level, BlockPos lower, BlockState state, int duration, EmployeeRoute route) {
+		if (!complete(level, lower, state)) return false;
+		if (level.getBlockEntity(lower) instanceof DoorAccess access && !access.canOpen(level, route)) return false;
 		setOpen(null, level, state, lower, true);
 		level.scheduleTick(lower, this, duration);
 		return true;
@@ -118,9 +123,9 @@ class AirlockBlock extends DoorBlock implements EntityBlock {
 
 	AABB occupancy(BlockPos lower, BlockState state) { return new AABB(lower).minmax(new AABB(lower.above())); }
 
-	private void closeWhenClear(ServerLevel level, BlockPos lower, BlockState state) {
+	void closeWhenClear(ServerLevel level, BlockPos lower, BlockState state) {
 		var bounds = occupancy(lower, state);
-		if (level.getEntitiesOfClass(LivingEntity.class, bounds, entity -> !entity.isSpectator()).isEmpty()) {
+		if (level.getEntitiesOfClass(LivingEntity.class, bounds, entity -> entity.isAlive() && !entity.isSpectator()).isEmpty()) {
 			setOpen(null, level, state, lower, false);
 		} else {
 			level.scheduleTick(lower, this, 5);

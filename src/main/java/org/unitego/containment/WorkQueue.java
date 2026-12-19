@@ -109,6 +109,12 @@ final class WorkQueue {
 	boolean empty() { return units.isEmpty(); }
 	boolean busy(UUID worker) { return workers.contains(worker); }
 
+	boolean assigned(UUID worker, EmployeeRoute route) {
+		var session = units.get(route.unit());
+		return session != null && session.worker.equals(worker) && session.site instanceof StationWork station
+				&& station.route() == route;
+	}
+
 	boolean respond(ServerPlayer player, WorkCue cue) {
 		var session = units.get(cue.unit());
 		return session != null && !session.paused && session.worker.equals(player.getUUID())

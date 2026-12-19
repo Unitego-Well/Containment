@@ -4,7 +4,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -18,6 +17,7 @@ final class StationWork implements FacilityService.Site {
 	private final UUID facility;
 	private final UUID supervisor;
 	private FacilityRoom room;
+	private EmployeeRoute route;
 	private int waiting;
 	private int checks;
 	private boolean entered;
@@ -29,7 +29,15 @@ final class StationWork implements FacilityService.Site {
 		supervisor = node.owner();
 	}
 
-	BlockPos gate(Vec3 position) { return room.nearestDoor(position); }
+	boolean plan(ServerLevel level, StationNode node, Employee employee) {
+		room = FacilityRoom.scan(level, node);
+		if (room == null || !specimen.present(level, room)) return false;
+		route = EmployeePaths.plan(level, node, room, employee);
+		return route != null;
+	}
+
+	EmployeeRoute route() { return route; }
+
 	BlockPos scanPoint(int index) { return room.scanPoint(index); }
 
 	LivingEntity specimen(ServerLevel level) {
@@ -48,7 +56,7 @@ final class StationWork implements FacilityService.Site {
 		var subject = specimen(level);
 		if (node == null || subject == null || node.version() != session.assignment.claimVersion()
 				|| !node.decreaseCounter(subject, risk, room)) return;
-		breach(level, gate(subject.position()), subject, supervisor);
+		breach(level, room.nearestDoor(subject.position()), subject, supervisor);
 	}
 
 	static void breach(ServerLevel level, BlockPos door, LivingEntity subject, UUID supervisor) {
@@ -79,8 +87,20 @@ final class StationWork implements FacilityService.Site {
 		}
 		if (room == null || !specimen.present(level, room)) return SiteStatus.INVALID;
 		boolean inside = room.inside(worker.blockPosition());
+		if (worker instanceof Employee employee) {
+			if (route == null || employee.route() != route && employee.onDuty()
+					|| !route.valid(level, node, room, employee)) return SiteStatus.INVALID;
+			if (entered && !inside) return SiteStatus.LEFT;
+			if (entered && room.open()) return SiteStatus.PAUSED;
+			if (!inside || room.open() || !route.ready(level, employee)) {
+				return waiting++ > 600 ? SiteStatus.INVALID : SiteStatus.PAUSED;
+			}
+			entered = true;
+			waiting = 0;
+			return SiteStatus.ACTIVE;
+		}
 		if (!entered) {
-			if (waiting++ > 600 || !inside && !staff && !room.nearDoor(worker.position(), 6)) return SiteStatus.INVALID;
+			if (waiting++ > 600 || !inside && !room.nearDoor(worker.position(), 6)) return SiteStatus.INVALID;
 			if (!inside || room.open()) return SiteStatus.PAUSED;
 			entered = true;
 		}

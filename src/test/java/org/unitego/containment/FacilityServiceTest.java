@@ -11,6 +11,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
@@ -31,6 +32,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -48,6 +50,7 @@ import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
@@ -462,9 +465,13 @@ class FacilityServiceTest {
 		}
 
 		private void door(Direction direction, boolean open) {
+			door(DOOR, direction, open);
+		}
+
+		private void door(BlockPos position, Direction direction, boolean open) {
 			var state = FacilityBlocks.DOOR.get().defaultBlockState().setValue(DoorBlock.FACING, direction).setValue(DoorBlock.OPEN, open);
-			blocks.put(DOOR, state.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
-			blocks.put(DOOR.above(), state.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+			blocks.put(position, state.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+			blocks.put(position.above(), state.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
 		}
 
 		private void move(BlockPos pos) {
@@ -1278,35 +1285,217 @@ class FacilityServiceTest {
 			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
 		}
 
-		@Test
-		void employeeDispatchChecksOwnershipAndUsesTheSameShift() {
-			assertSame(Employees.TYPE.get(), BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("lobecorp:facility_employee")));
+		private DoorAccess bindDoor(BlockPos position) {
+			var access = new DoorAccess(position, blocks.get(position));
+			access.setLevel(level);
+			doReturn(access).when(level).getBlockEntity(position);
+			var linker = stack(FacilityBlocks.LINKER.get(), 1);
+			core.link(player, linker);
+			assertTrue(access.select(player, linker));
+			return access;
+		}
+
+		private void stand(Employee employee, BlockPos feet) {
+			var point = Vec3.atBottomCenterOf(feet);
+			when(employee.position()).thenReturn(point);
+			when(employee.blockPosition()).thenReturn(feet);
+			when(employee.getBoundingBox()).thenReturn(new AABB(point, point.add(0, 1.8, 0)).inflate(0.3, 0, 0.3));
+		}
+
+		private Employee staff(BlockPos feet) {
 			click(choice(core, 0));
 			assertTrue(service.beginShift(player, core.facility(), 12));
+			var border = mock(WorldBorder.class);
+			when(level.getWorldBorder()).thenReturn(border);
+			when(border.isWithinBounds(any(AABB.class))).thenReturn(true);
 			var employee = mock(Employee.class);
 			var id = UUID.randomUUID();
 			when(level.getEntity(id)).thenReturn(employee);
 			when(employee.level()).thenReturn(level);
 			when(employee.isAlive()).thenReturn(true);
+			when(employee.onGround()).thenReturn(true);
+			when(employee.getName()).thenReturn(Component.literal("Staff"));
 			when(employee.getUUID()).thenReturn(id);
 			when(employee.getRandom()).thenReturn(RandomSource.create(1));
-			when(employee.position()).thenReturn(Vec3.atCenterOf(OUTSIDE));
-			when(employee.blockPosition()).thenReturn(OUTSIDE);
-			var station = terminal.getBlockPos();
-			when(employee.available(player, station, core.facility())).thenCallRealMethod();
+			when(employee.getMoveControl()).thenReturn(mock(MoveControl.class));
+			when(employee.getNavigation()).thenReturn(mock(PathNavigation.class));
+			when(employee.available(player, terminal.getBlockPos(), core.facility())).thenCallRealMethod();
 			when(employee.canWork(worker, core.facility())).thenCallRealMethod();
+			when(employee.onDuty()).thenCallRealMethod();
+			when(employee.route()).thenCallRealMethod();
+			doCallRealMethod().when(employee).travel(any(EmployeeRoute.class));
+			when(level.noCollision(eq(employee), any(AABB.class))).thenReturn(true);
+			when(level.getEntitiesOfClass(eq(Employee.class), any(), any())).thenAnswer(call -> {
+				Predicate<Employee> filter = call.getArgument(2);
+				return filter.test(employee) ? List.of(employee) : List.of();
+			});
+			doAnswer(call -> {
+				AABB bounds = call.getArgument(1);
+				Predicate<LivingEntity> filter = call.getArgument(2);
+				return bounds.intersects(new AABB(specimen.blockPosition())) && filter.test(specimen) ? List.of(specimen) : List.of();
+			}).when(level).getEntitiesOfClass(eq(LivingEntity.class), any(), any());
+			stand(employee, feet);
+			return employee;
+		}
+
+		@Test
+		void employeeDispatchChecksOwnershipAndUsesTheSameShift() {
+			assertSame(Employees.TYPE.get(), BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("lobecorp:facility_employee")));
+			var employee = staff(OUTSIDE);
+			var station = terminal.getBlockPos();
+			var id = employee.getUUID();
 			var job = new Assignment(core.facility(), core.link().unit(), core.version(), COW, TYPE);
 			assertFalse(Employees.assign(player, station, id, service, core, job));
 			when(employee.serves(worker, core.facility())).thenReturn(true);
-			assertTrue(Employees.assign(player, station, id, service, core, job));
-			verify(employee).travel(DOOR);
 			assertFalse(Employees.assign(player, station, id, service, core, job));
-			advance(20);
+			assertFalse(employee.onDuty());
+			bindDoor(DOOR);
+			click(choice(terminal, 1));
+			var route = employee.route();
+			assertNotNull(route);
+			assertEquals(DOOR, route.current().door());
+			assertEquals(core.getBlockPos().south(), route.work());
+			assertFalse(Employees.assign(player, station, id, service, core, job));
+			stand(employee, route.work());
+			advance(80);
 			assertTrue(service.status(player, core.facility(), job.unit()).orElseThrow().paused());
-			when(employee.blockPosition()).thenReturn(INSIDE);
+			stand(employee, OUTSIDE);
+			door(Direction.SOUTH, true);
+			assertTrue(route.tick(level, employee, worker, true));
+			verify(employee.getMoveControl()).setWantedPosition(3.5, 1, 1.5, 1);
+			stand(employee, INSIDE);
+			door(Direction.SOUTH, false);
+			assertTrue(route.tick(level, employee, worker, true));
+			assertEquals(1, route.crossed());
+			advance(80);
+			stand(employee, route.work());
+			door(Direction.SOUTH, true);
+			advance(80);
+			var paused = service.status(player, core.facility(), job.unit()).orElseThrow();
+			assertTrue(paused.paused());
+			assertEquals(0, paused.positive() + paused.negative());
+			door(Direction.SOUTH, false);
 			advance(280);
 			assertEquals(12, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
 			assertFalse(WorkPrograms.current(server).queue.busy(id));
+			assertTrue(employee.onDuty());
+			stand(employee, INSIDE);
+			door(Direction.SOUTH, true);
+			assertTrue(route.tick(level, employee, worker, false));
+			assertTrue(route.exiting());
+			stand(employee, OUTSIDE);
+			assertFalse(route.tick(level, employee, worker, false));
+		}
+
+		@Test
+		void dispatchSkipsUnboundEntranceAndRejectsBlockedLandingsOrAReplacedController() {
+			var farther = new BlockPos(6, 1, 1);
+			door(farther, Direction.WEST, false);
+			blocks.put(farther.east(), Blocks.AIR.defaultBlockState());
+			blocks.put(farther.east().above(), Blocks.AIR.defaultBlockState());
+			var employee = staff(OUTSIDE);
+			when(employee.serves(worker, core.facility())).thenReturn(true);
+			var unbound = new DoorAccess(DOOR, blocks.get(DOOR));
+			unbound.setLevel(level);
+			doReturn(unbound).when(level).getBlockEntity(DOOR);
+			bindDoor(farther);
+			var path = mock(Path.class);
+			when(employee.getNavigation().createPath(farther.east(), 0, Employees.RANGE)).thenReturn(path);
+			click(choice(terminal, 1));
+			assertFalse(employee.onDuty());
+			when(path.canReach()).thenReturn(true);
+			when(path.getNodeCount()).thenReturn(1);
+			when(path.getEntityPosAtNode(employee, 0)).thenReturn(Vec3.atBottomCenterOf(farther.east()));
+			when(level.noCollision(eq(employee), any(AABB.class))).thenAnswer(call -> {
+				AABB bounds = call.getArgument(1);
+				return !bounds.intersects(new AABB(farther.west().above()));
+			});
+			click(choice(terminal, 1));
+			assertFalse(employee.onDuty());
+			doReturn(true).when(level).noCollision(eq(employee), any(AABB.class));
+			when(specimen.blockPosition()).thenReturn(core.getBlockPos().south());
+			click(choice(terminal, 1));
+			var route = employee.route();
+			assertEquals(farther, route.current().door());
+			assertNotEquals(specimen.blockPosition(), route.work());
+			bindDoor(farther);
+			advance(1);
+			assertTrue(WorkPrograms.current(server).queue.empty());
+			assertFalse(route.tick(level, employee, worker, false));
+			assertEquals(0, route.crossed());
+		}
+
+		@Test
+		void pairedDispatchKeepsTheReturnInterlockAcrossCancellationUnlinkAndReload() {
+			var outer = DOOR.north(3);
+			for (var feet : List.of(outer.north(), outer.south())) {
+				blocks.put(feet, Blocks.AIR.defaultBlockState());
+				blocks.put(feet.above(), Blocks.AIR.defaultBlockState());
+			}
+			door(outer, Direction.NORTH, false);
+			var employee = staff(outer.north());
+			when(employee.serves(worker, core.facility())).thenReturn(true);
+			var innerAccess = bindDoor(DOOR);
+			var outerAccess = bindDoor(outer);
+			var linker = stack(FacilityBlocks.LINKER.get(), 1);
+			assertTrue(innerAccess.select(player, linker));
+			assertTrue(outerAccess.select(player, linker));
+			when(level.isLoaded(outer)).thenReturn(false);
+			clearInvocations(level);
+			click(choice(terminal, 1));
+			assertFalse(employee.onDuty());
+			verify(level, never()).getBlockEntity(outer);
+			when(level.isLoaded(outer)).thenReturn(true);
+			click(choice(terminal, 1));
+			var route = employee.route();
+			assertNotNull(route);
+			assertEquals(outer, route.current().door());
+			assertEquals(outer.north(), route.current().from());
+			door(outer, Direction.NORTH, true);
+			assertTrue(route.tick(level, employee, worker, true));
+			stand(employee, outer.south());
+			assertTrue(route.tick(level, employee, worker, true));
+			assertEquals(DOOR, route.current().door());
+			stand(employee, OUTSIDE);
+			assertFalse(route.partnerClosed(level, DOOR));
+			assertTrue(route.tick(level, employee, worker, true));
+			verify(employee.getMoveControl(), never()).setWantedPosition(3.5, 1, 1.5, 1);
+			door(outer, Direction.NORTH, false);
+			assertTrue(route.partnerClosed(level, DOOR));
+			var saved = EmployeeRoute.CODEC.encodeStart(NbtOps.INSTANCE, route).getOrThrow();
+			var restored = EmployeeRoute.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+			stand(employee, DOOR);
+			restored.restore(employee, route.crossed(), false);
+			assertTrue(restored.exiting());
+			assertEquals(2, restored.crossed());
+			assertEquals(DOOR, restored.current().door());
+			assertFalse(WorkPrograms.current(server).queue.assigned(employee.getUUID(), restored));
+			stand(employee, OUTSIDE);
+			assertTrue(service.cancel(player, core.facility(), core.link().unit()));
+			assertTrue(route.tick(level, employee, worker, false));
+			assertEquals(outer, route.current().door());
+			var next = mock(Employee.class);
+			stand(next, outer.north());
+			assertNull(EmployeePaths.plan(level, core, FacilityRoom.scan(level, core), next));
+			doReturn(null).when(level).getBlockEntity(DOOR);
+			blocks.put(DOOR, Blocks.AIR.defaultBlockState());
+			blocks.put(DOOR.above(), Blocks.AIR.defaultBlockState());
+			assertFalse(outerAccess.canOpen(level));
+			assertTrue(outerAccess.canOpen(level, route));
+			doReturn(innerAccess).when(level).getBlockEntity(DOOR);
+			door(Direction.SOUTH, false);
+			assertTrue(innerAccess.select(player, linker));
+			assertTrue(innerAccess.select(player, linker));
+			door(Direction.SOUTH, true);
+			assertFalse(outerAccess.canOpen(level));
+			door(Direction.SOUTH, false);
+			assertTrue(outerAccess.canOpen(level));
+			stand(employee, outer.south());
+			door(outer, Direction.NORTH, true);
+			assertTrue(route.tick(level, employee, worker, false));
+			stand(employee, outer.north());
+			assertFalse(route.tick(level, employee, worker, false));
+			assertEquals(0, route.crossed());
 		}
 
 		@Test

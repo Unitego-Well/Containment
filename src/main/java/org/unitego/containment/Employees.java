@@ -123,8 +123,8 @@ final class Employees {
 				.filter(other -> order.compare(other, employee) < 0).limit(ROSTER_SIZE).count();
 		if (ahead == ROSTER_SIZE) return false;
 		var site = new StationWork(core);
-		if (!service.start(actor, employee, job, site)) return false;
-		employee.travel(site.gate(employee.position()));
+		if (!site.plan(actor.level(), core, employee) || !service.start(actor, employee, job, site)) return false;
+		employee.travel(site.route());
 		return true;
 	}
 }

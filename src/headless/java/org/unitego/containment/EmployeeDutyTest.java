@@ -327,6 +327,12 @@ class EmployeeDutyTest {
 		assertFalse(employee.onDuty());
 		assertTrue(WorkPrograms.current(server).queue.empty());
 		checkRoster(level, core, owner, employee, job, service);
+		assertFalse(Employees.assign(owner, TERMINAL, id, service, core, job));
+		var linker = new ItemStack(FacilityBlocks.LINKER.get());
+		core.link(owner, linker);
+		assertTrue(assertInstanceOf(DoorAccess.class, level.getBlockEntity(GATE)).select(owner, linker));
+		owner.setPos(Vec3.atBottomCenterOf(TERMINAL.north()));
+		other.setPos(Vec3.atBottomCenterOf(TERMINAL.east().north()));
 		assertTrue(Employees.assign(owner, TERMINAL, id, service, core, job));
 		assertTrue(employee.onDuty());
 		assertFalse(ConductorPanel.permitted(owner, employee));
@@ -335,9 +341,18 @@ class EmployeeDutyTest {
 		assertEquals(id, service.status(owner, facility, unit).orElseThrow().worker());
 		assertTrue(service.status(other, facility, unit).isEmpty());
 		assertFalse(service.cancel(other, facility, unit));
-		employee.setPos(Vec3.atBottomCenterOf(GATE.south()));
+		var route = employee.route();
+		assertNotEquals(GATE.south(), route.work());
+		for (int tick = 0; tick < 600 && service.status(owner, facility, unit).orElseThrow().paused(); tick++) {
+			server.tick(1);
+		}
+		assertTrue(route.ready(level, employee));
+		assertEquals(route.work(), employee.blockPosition());
 		checkReward(server, owner, other, employee);
 		assertTrue(service.status(owner, facility, unit).isEmpty());
+		for (int tick = 0; tick < 100 && employee.onDuty(); tick++) server.tick(1);
+		assertFalse(employee.onDuty());
+		assertTrue(employee.blockPosition().getZ() < GATE.getZ());
 		assertEquals(1, service.progress(owner, facility, COW).orElseThrow().pendingEnergy());
 		assertEquals(0, service.progress(owner, elsewhere, COW).orElseThrow().pendingEnergy());
 		if (ModList.get().isLoaded("ego_equipment")) assertEquals(6D, employee.getAttributeValue(Attributes.ARMOR));

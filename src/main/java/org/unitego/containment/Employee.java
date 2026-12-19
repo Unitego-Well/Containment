@@ -11,7 +11,6 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.neoforged.neoforge.common.NeoForge;
@@ -23,10 +22,9 @@ import java.util.UUID;
 public final class Employee extends PathfinderMob {
 	private UUID supervisor;
 	private UUID facility;
-	private BlockPos gate;
-	private BlockPos outer;
-	private boolean throughOuter;
-	private int leaving;
+	private EmployeeRoute route;
+	private EmployeeRoute.Legacy legacy;
+	private int loadWait;
 
 	Employee(EntityType<? extends Employee> type, Level level) { super(type, level); }
 
@@ -41,7 +39,8 @@ public final class Employee extends PathfinderMob {
 	}
 
 	public boolean onDuty() {
-		return gate != null || level() instanceof ServerLevel world && WorkPrograms.current(world.getServer()).queue.busy(getUUID());
+		return route != null || legacy != null
+				|| level() instanceof ServerLevel world && WorkPrograms.current(world.getServer()).queue.busy(getUUID());
 	}
 
 	boolean canWork(UUID owner, UUID account) {
@@ -72,53 +71,27 @@ public final class Employee extends PathfinderMob {
 				&& station.closerToCenterThan(position(), Employees.RANGE);
 	}
 
-	void travel(BlockPos entrance) {
-		gate = entrance;
-		outer = level().getBlockEntity(entrance) instanceof DoorAccess access ? access.paired() : null;
-		throughOuter = false;
-		leaving = 0;
+	EmployeeRoute route() { return route; }
+
+	void travel(EmployeeRoute route) {
+		EmployeePaths.stop(this);
+		this.route = route;
 	}
 
 	@Override
 	protected void customServerAiStep(ServerLevel level) {
 		super.customServerAiStep(level);
-		if (gate == null || tickCount % 5 != 0) return;
-		boolean working = WorkPrograms.current(level.getServer()).queue.busy(getUUID());
-		var next = outer != null && !throughOuter ? outer : gate;
-		if (!level.isLoaded(next) || !(level.getBlockState(next).getBlock() instanceof AirlockBlock airlock)
-				|| level.getBlockEntity(next) instanceof DoorAccess access && !access.permits(this)) {
-			finish();
-			return;
+		if (legacy != null) {
+			if (!legacy.loaded(level) && ++loadWait <= 600) return;
+			route = legacy.retreat(level, this, supervisor, facility);
+			legacy = null;
 		}
-		var door = level.getBlockState(next);
-		var facing = door.getValue(DoorBlock.FACING);
-		var passage = FrameControl.isNode(door) ? FrameControl.frame(next, door) : next;
-		if (!working && ++leaving > 120) {
-			finish();
-			return;
+		if (route == null) return;
+		boolean assigned = !route.exiting() && WorkPrograms.current(level.getServer()).queue.assigned(getUUID(), route);
+		if (!route.tick(level, this, supervisor, assigned)) {
+			EmployeePaths.stop(this);
+			route = null;
 		}
-		var direction = working ? facing : facing.getOpposite();
-		var destination = passage.relative(direction);
-		if (!level.isLoaded(destination)) return;
-		if (destination.closerToCenterThan(position(), 0.9)) {
-			getNavigation().stop();
-			if (outer != null && throughOuter != working) throughOuter = working;
-			else if (!working) finish();
-			return;
-		}
-		if (next.closerToCenterThan(position(), 2.5) && !door.getValue(DoorBlock.OPEN)) {
-			if (!airlock.openFor(level, next, door, 20)) return;
-		}
-		var target = level.getBlockState(next).getValue(DoorBlock.OPEN) ? destination : passage.relative(direction.getOpposite());
-		if (level.isLoaded(target) && (getNavigation().isDone() || tickCount % 20 == 0)) {
-			getNavigation().moveTo(target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 1);
-		}
-	}
-
-	private void finish() {
-		getNavigation().stop();
-		gate = null;
-		outer = null;
 	}
 
 	@Override
@@ -126,9 +99,16 @@ public final class Employee extends PathfinderMob {
 		super.addAdditionalSaveData(output);
 		output.storeNullable("facility", UUIDUtil.CODEC, facility);
 		output.storeNullable("supervisor", UUIDUtil.CODEC, supervisor);
-		output.storeNullable("gate", BlockPos.CODEC, gate);
-		output.storeNullable("outer_gate", BlockPos.CODEC, outer);
-		output.putBoolean("through_outer", throughOuter);
+		if (route != null) {
+			output.store("employee_route", EmployeeRoute.CODEC, route);
+			output.putInt("employee_crossed", route.crossed());
+			output.putBoolean("employee_exiting", route.exiting());
+		}
+		if (legacy != null) {
+			output.store("gate", BlockPos.CODEC, legacy.door());
+			output.storeNullable("outer_gate", BlockPos.CODEC, legacy.outer());
+			output.putBoolean("through_outer", legacy.throughOuter());
+		}
 	}
 
 	@Override
@@ -138,9 +118,10 @@ public final class Employee extends PathfinderMob {
 		supervisor = input.read("supervisor", UUIDUtil.CODEC).orElse(null);
 		boolean hired = facility != null && supervisor != null;
 		if (hired) setPersistenceRequired();
-		gate = hired ? input.read("gate", BlockPos.CODEC).orElse(null) : null;
-		outer = gate == null ? null : input.read("outer_gate", BlockPos.CODEC).orElse(null);
-		throughOuter = outer != null && input.getBooleanOr("through_outer", false);
-		leaving = 0;
+		route = hired ? input.read("employee_route", EmployeeRoute.CODEC).orElse(null) : null;
+		if (route != null) route.restore(this, input.getIntOr("employee_crossed", 0), input.getBooleanOr("employee_exiting", false));
+		legacy = hired && route == null ? input.read("gate", BlockPos.CODEC).map(door -> new EmployeeRoute.Legacy(door,
+				input.read("outer_gate", BlockPos.CODEC).orElse(null), input.getBooleanOr("through_outer", false))).orElse(null) : null;
+		loadWait = 0;
 	}
 }

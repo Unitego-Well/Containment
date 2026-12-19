@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.AABB;
 import org.unitego.containment.StationNode.Link;
 
 import java.util.List;
@@ -95,7 +96,19 @@ final class DoorAccess extends BlockEntity {
 		setChanged();
 	}
 
-	private Link link() { return new Link(GlobalPos.of(level.dimension(), worldPosition), id); }
+	Link link() { return new Link(GlobalPos.of(level.dimension(), worldPosition), id); }
+	Link partner() { return partner; }
+	Link core() { return core; }
+
+	boolean boundTo(UUID supervisor, Link station) {
+		return !isRemoved() && supervisor.equals(owner) && station.equals(core);
+	}
+
+	boolean permits(UUID supervisor, UUID unit, boolean exiting) {
+		if (isRemoved() || owner != null && !owner.equals(supervisor)) return false;
+		if (core == null) return exiting;
+		return supervisor.equals(owner) && core.unit().equals(unit) && core.position().dimension() == level.dimension();
+	}
 
 	private DoorAccess resolve(Link target) {
 		if (target == null || target.position().dimension() != level.dimension() || !level.isLoaded(target.position().pos())) return null;
@@ -109,9 +122,26 @@ final class DoorAccess extends BlockEntity {
 	}
 
 	boolean canOpen(ServerLevel world) {
-		if (partner == null) return true;
-		var pos = paired();
-		if (pos == null) return false;
+		return canOpen(world, null);
+	}
+
+	boolean canOpen(ServerLevel world, EmployeeRoute passage) {
+		if (partner != null) {
+			var pos = paired();
+			if (pos == null) {
+				if (passage == null || !passage.removedPartner(world, worldPosition, partner)) return false;
+			} else if (!closed(world, pos)) return false;
+		}
+		// Unlinking a pair must not bypass an employee's return interlock.
+		for (var employee : world.getEntitiesOfClass(Employee.class, new AABB(worldPosition).inflate(40), Employee::isAlive)) {
+			var route = employee.route();
+			if (route != null && !route.partnerClosed(world, worldPosition)) return false;
+		}
+		return true;
+	}
+
+	static boolean closed(ServerLevel world, BlockPos pos) {
+		if (!world.isLoaded(pos)) return false;
 		var state = world.getBlockState(pos);
 		if (!(state.getBlock() instanceof AirlockBlock gate) || gate.isOpen(state) || !gate.complete(world, pos, state)) return false;
 		return !FrameControl.isNode(state) || !world.getBlockState(FrameControl.frame(pos, state)).getValue(DoorBlock.OPEN);
@@ -128,12 +158,6 @@ final class DoorAccess extends BlockEntity {
 		return WorkPrograms.current(server).queue.status(owner, node.facility(), core.unit())
 				.filter(work -> actor.getUUID().equals(work.worker())).isPresent()
 				|| ToolPrograms.current(server).get(node.claim().species()) != null;
-	}
-
-	boolean permits(Employee employee) {
-		if (core == null) return true;
-		var node = core.resolve((ServerLevel) level, owner);
-		return node != null && employee.serves(owner, node.facility());
 	}
 
 	boolean select(ServerPlayer actor, ItemStack stack) {
