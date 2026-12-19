@@ -34,11 +34,21 @@ final class IncidentBook {
 	static final List<Identifier> BIRDS = List.of(Identifier.parse("lobecorp:punishing_bird"),
 			Identifier.parse("lobecorp:big_bird"), Identifier.parse("lobecorp:judgement_bird"));
 
-	record Breach(UUID specimen, Identifier species, GlobalPos core, long cooldown) {
+	record Breach(UUID specimen, Identifier species, GlobalPos core, long cooldown, long revision) {
+		Breach(UUID specimen, Identifier species, GlobalPos core, long cooldown) {
+			this(specimen, species, core, cooldown, -1);
+		}
 		static final Codec<Breach> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				UUIDUtil.CODEC.fieldOf("specimen").forGetter(Breach::specimen), Identifier.CODEC.fieldOf("species").forGetter(Breach::species),
-				GlobalPos.CODEC.fieldOf("core").forGetter(Breach::core), Codec.LONG.fieldOf("cooldown").forGetter(Breach::cooldown)
+				GlobalPos.CODEC.fieldOf("core").forGetter(Breach::core), Codec.LONG.fieldOf("cooldown").forGetter(Breach::cooldown),
+				Codec.LONG.optionalFieldOf("revision", -1L).forGetter(Breach::revision)
 		).apply(fields, Breach::new));
+
+		boolean matches(RoomOccupancy room) {
+			return specimen.equals(room.specimen()) && core.equals(room.core().position()) && (revision == -1 || revision == room.revision());
+		}
+
+		Breach withCooldown(long deadline) { return new Breach(specimen, species, core, deadline, revision); }
 	}
 
 	private record Retired(UUID specimen, GlobalPos core, long revision) {
@@ -85,7 +95,10 @@ final class IncidentBook {
 			var entity = subject.read("entity", UUIDUtil.CODEC).orElse(null);
 			var species = subject.read("definition", Identifier.CODEC).orElse(null);
 			var pos = subject.read("unit", GlobalPos.CODEC).orElse(null);
-			if (entity != null && species != null && pos != null) book.escaped.put(entity, new Breach(id, species, pos, behavior.getLongOr("swan_cooldown_until", 0)));
+			long revision = subject.getLongOr("claim_version", -1);
+			if (entity != null && species != null && pos != null && revision >= 0) {
+				book.escaped.put(entity, new Breach(id, species, pos, behavior.getLongOr("swan_cooldown_until", 0), revision));
+			}
 		}
 		var event = account.getCompoundOrEmpty("three_birds");
 		var selected = event.read("specimens", UUIDUtil.CODEC.listOf(3, 3)).orElse(List.of());
@@ -128,7 +141,7 @@ final class IncidentBook {
 
 	void recallAll(long deadline) {
 		cancel();
-		escaped.forEach((entity, record) -> recalls.put(entity, new Breach(record.specimen, record.species, record.core, deadline)));
+		escaped.forEach((entity, record) -> recalls.put(entity, record.withCooldown(deadline)));
 		escaped.clear();
 	}
 
@@ -145,21 +158,24 @@ final class IncidentBook {
 		}
 	}
 
-	private boolean retired(LivingEntity entity, UUID facility) {
+	boolean retired(LivingEntity entity, UUID facility) {
 		var record = recalls.get(entity.getUUID());
+		if (record == null || !record.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()))) return false;
 		var data = entity.getPersistentData();
-		return record != null && data.getBooleanOr("containment:breached", false)
+		if (!data.contains("containment:issuer")) return record.revision >= 0 && CoreRecovery.legacy(data, record.specimen);
+		return data.getBooleanOr("containment:breached", false)
 				&& data.read("containment:issuer", UUIDUtil.CODEC).filter(facility::equals).isPresent()
-				&& record.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+				&& data.read("containment:specimen", UUIDUtil.CODEC).filter(record.specimen::equals).isPresent()
+				&& (record.revision == -1 || data.getLongOr("containment:version", -1) == record.revision);
 	}
 
 	static void join(EntityJoinLevelEvent event) {
-		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)
-				|| !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
-		var id = subject.getPersistentData().read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-		if (id == null) return;
-		var book = FacilityLedger.get(level.getServer()).incidents(id);
-		if (book != null && book.retired(subject, id)) event.setCanceled(true);
+		if (!(event.getLevel() instanceof ServerLevel level) || !(event.getEntity() instanceof LivingEntity subject)) return;
+		var data = subject.getPersistentData();
+		if (!data.contains("containment:issuer") && !data.contains(CoreRecovery.LEGACY_SPECIMEN)) return;
+		var id = data.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
+		var ledger = FacilityLedger.get(level.getServer());
+		if (ledger.retireOnJoin(id, subject)) event.setCanceled(true);
 	}
 	boolean suppress(UUID entity) {
 		var previous = escaped.remove(entity);
@@ -176,7 +192,7 @@ final class IncidentBook {
 	boolean retaliate(UUID entity, long now, int cooldown) {
 		var record = escaped.get(entity);
 		if (record == null || !SWAN.equals(record.species) || now < record.cooldown) return false;
-		escaped.put(entity, new Breach(record.specimen, record.species, record.core, now + cooldown));
+		escaped.put(entity, record.withCooldown(now + cooldown));
 		return true;
 	}
 

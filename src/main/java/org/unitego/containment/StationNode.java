@@ -125,6 +125,7 @@ final class StationNode extends BlockEntity {
 	}
 
 	private RoomOccupancy occupancy() {
+		if (version < 0 || unit.equals(Link.UNVERIFIED)) return null;
 		UUID entity;
 		if (claim != null) entity = claim.entity();
 		else if (breached != null) entity = breached;
@@ -138,6 +139,10 @@ final class StationNode extends BlockEntity {
 		if (entry == null) return;
 		var ledger = FacilityLedger.get(world.getServer());
 		if (ledger.intake(owner, facility) == null) return;
+		if (ledger.removed(facility, link())) {
+			clearOccupant();
+			return;
+		}
 		var known = ledger.occupancy(facility, unit);
 		if (known == null || known.core().equals(entry.core()) && known.revision() < entry.revision()) {
 			if (breached != null && ledger.incidents(facility).consumeRetirement(entry)) {
@@ -231,7 +236,8 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean assign(LivingEntity specimen, FacilityService service, long previous) {
-		if (claim != null || recovering() || !specimen.isAlive() || !supported(service, specimen) || previous < 0) return false;
+		if (claim != null || recovering() || !specimen.isAlive() || !supported(service, specimen) || previous < 0
+				|| version < 0 || unit.equals(Link.UNVERIFIED)) return false;
 		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
 		if (last >= Long.MAX_VALUE - 1) return false;
 		if (!(level instanceof ServerLevel world) || facility == null || owner == null) return false;
@@ -290,7 +296,7 @@ final class StationNode extends BlockEntity {
 				var ledger = FacilityLedger.get(world.getServer());
 				var book = ledger.incidents(facility);
 				if (book != null) {
-					book.breach(breached, new IncidentBook.Breach(specimenId == null ? breached : specimenId, claim.species, link().position(), 0));
+					book.breach(breached, new IncidentBook.Breach(specimenId == null ? breached : specimenId, claim.species, link().position(), 0, version + 1));
 					ledger.setDirty();
 				}
 				specimen.getPersistentData().putBoolean("containment:breached", true);
@@ -342,14 +348,10 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean release(ServerPlayer player, FacilityService service) {
-		if (claim == null || !player.getUUID().equals(owner) || level != player.level()) return false;
+		if (claim == null || breached != null || recovering() || !player.getUUID().equals(owner) || level != player.level()) return false;
 		var ledger = FacilityLedger.get(player.level().getServer());
-		if (!ledger.releaseRoom(facility, occupancy())) return false;
-		var specimen = player.level().getEntity(claim.entity());
-		if (specimen != null && specimen.getPersistentData().read("containment:core", Link.CODEC).filter(link()::equals).isPresent()) {
-			specimen.getPersistentData().remove("containment:core");
-			specimen.getPersistentData().remove("containment:issuer");
-		}
+		var previous = occupancy();
+		if (previous == null || !ledger.release(player.level(), owner, facility, previous, claim.species())) return false;
 		ledger.clearDeadline(facility, unit);
 		service.cancel(player, facility, unit);
 		clearOccupant();
@@ -374,13 +376,15 @@ final class StationNode extends BlockEntity {
 	}
 
 	void tickCore() {
-		if (facility == null || !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
+		if (facility == null || owner == null || version < 0 || unit.equals(Link.UNVERIFIED)
+				|| !(level instanceof ServerLevel world) || world.getServer().getTickCount() % 20 != 0) return;
 		var server = world.getServer();
 		if (breached != null && claim == null && recovery == null) {
 			var ledger = FacilityLedger.get(server);
 			var book = ledger.incidents(facility);
 			var recall = book == null ? null : book.recall(breached, link().position());
-			if (recall != null) {
+			var current = occupancy();
+			if (recall != null && current != null && recall.matches(current) && current.equals(ledger.occupancy(facility, unit))) {
 				recovery = new LegacyFacilities.Recovery(recall.specimen(), recall.species(), Optional.empty(), recall.cooldown());
 				breached = null;
 				ledger.occupy(facility, occupancy());
@@ -411,10 +415,15 @@ final class StationNode extends BlockEntity {
 		if (claim == null) return;
 		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:issuer")) {
 			var tag = living.getPersistentData();
-			if (tag.read("containment:core", Link.CODEC).filter(existing -> !existing.equals(link())).isPresent()) return;
+			var identity = specimenId == null ? claim.entity : specimenId;
+			if (!claim.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(living.getType())) || tag.getBooleanOr("containment:breached", false)
+					|| tag.contains("containment:core") && tag.read("containment:core", Link.CODEC).filter(link()::equals).isEmpty()
+					|| tag.contains("containment:specimen") && tag.read("containment:specimen", UUIDUtil.CODEC).filter(identity::equals).isEmpty()
+					|| tag.contains(CoreRecovery.LEGACY_SPECIMEN) && tag.read(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC).filter(identity::equals).isEmpty()
+					|| tag.contains("containment:version") && tag.getLongOr("containment:version", -1) != version) return;
 			tag.store("containment:core", Link.CODEC, link());
 			tag.store("containment:issuer", UUIDUtil.CODEC, facility);
-			tag.store("containment:specimen", UUIDUtil.CODEC, specimenId == null ? claim.entity : specimenId);
+			tag.store("containment:specimen", UUIDUtil.CODEC, identity);
 			tag.putLong("containment:version", version);
 		}
 		var ledger = FacilityLedger.get(server);
@@ -448,17 +457,19 @@ final class StationNode extends BlockEntity {
 	@Override
 	public void preRemoveSideEffects(BlockPos position, BlockState state) {
 		super.preRemoveSideEffects(position, state);
-		if (facility == null || !(level instanceof ServerLevel world) || kind() != StationBlock.Kind.CORE) return;
+		if (facility == null || owner == null || !(level instanceof ServerLevel world) || kind() != StationBlock.Kind.CORE
+				|| !worldPosition.equals(position) || version < 0 || unit.equals(Link.UNVERIFIED)) return;
+		if (claim != null && (breached != null || recovering()) || recovering() && (breached != null
+				|| !recovery.specimen().equals(specimenId))) return;
 		var server = world.getServer();
 		var ledger = FacilityLedger.get(server);
-		var book = ledger.incidents(facility);
-		if (book == null) return;
 		var previous = occupancy();
-		if (previous != null) ledger.releaseRoom(facility, previous);
-		book.cancel();
-		ledger.clearDeadline(facility, unit);
+		var species = claim != null ? claim.species() : recovery == null ? null : recovery.species();
+		boolean hasEntity = claim != null || recovery != null && recovery.entity().isPresent();
+		if (previous != null && specimenId == null) return;
+		if (!ledger.removeCore(world, owner, facility, link(), previous, species, hasEntity)) return;
 		WorkPrograms.current(server).queue.cancel(owner, facility, unit);
-		ledger.setDirty();
+		if (previous != null) clearOccupant();
 	}
 
 	@Override
@@ -491,8 +502,9 @@ final class StationNode extends BlockEntity {
 	protected void loadAdditional(ValueInput input) {
 		super.loadAdditional(input);
 		owner = input.read("supervisor", UUIDUtil.CODEC).or(() -> input.read("owner", UUIDUtil.CODEC)).orElse(null);
-		unit = input.read("unit", UUIDUtil.CODEC).or(() -> input.read("unit_id", UUIDUtil.CODEC)).orElseGet(UUID::randomUUID);
 		facility = input.read("account", UUIDUtil.CODEC).orElse(null);
+		unit = input.read("unit", UUIDUtil.CODEC).or(() -> input.read("unit_id", UUIDUtil.CODEC))
+				.orElseGet(() -> facility == null ? UUID.randomUUID() : Link.UNVERIFIED);
 		destination = input.read("destination", Link.CODEC).orElse(null);
 		legacyFacility = facility == null ? input.read("facility_id", UUIDUtil.CODEC).orElse(null) : null;
 		legacySpecimen = input.read("specimen_id", UUIDUtil.CODEC).orElse(null);
@@ -506,6 +518,6 @@ final class StationNode extends BlockEntity {
 		breached = input.read("breached", UUIDUtil.CODEC).orElse(null);
 		specimenId = input.read("identity", UUIDUtil.CODEC).orElse(null);
 		recovery = input.read("recovery", LegacyFacilities.Recovery.CODEC).orElse(null);
-		version = input.getLongOr("revision", 0);
+		version = input.getLongOr("revision", facility != null && (claim != null || breached != null || recovering()) ? -1 : 0);
 	}
 }

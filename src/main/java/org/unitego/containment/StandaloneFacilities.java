@@ -71,6 +71,7 @@ final class StandaloneFacilities implements FacilityService {
 		if (!ledger.terminate(supervisor.getUUID(), facility, balancePenalty)) return false;
 		var incidents = ledger.incidents(facility);
 		incidents.recallAll(server.overworld().getGameTime() + 200);
+		ledger.recallRemoved(server, facility);
 		incidents.purgeLoaded(server, facility);
 		WorkPrograms.current(server).queue.cancelFacility(facility);
 		return true;
@@ -159,7 +160,10 @@ final class StandaloneFacilities implements FacilityService {
 		var server = event.getServer();
 		var programs = WorkPrograms.current(server);
 		ToolPrograms.current(server).tick(server);
-		if (server.getTickCount() % 20 == 0) LegacyDeliveries.tick(server);
+		if (server.getTickCount() % 20 == 0) {
+			LegacyDeliveries.tick(server);
+			FacilityLedger.get(server).deliverRecoveries(server);
+		}
 		if (server.getTickCount() % 200 == 0) {
 			programs.dialogs.expire(server.getTickCount());
 			programs.conductor.expire(server.getTickCount());

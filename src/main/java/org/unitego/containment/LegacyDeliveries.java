@@ -61,15 +61,19 @@ final class LegacyDeliveries extends SavedData {
 				var source = LegacyFacilities.read(server);
 				if (source == null || !source.importAccount(server, facility, owner)) return false;
 			}
-			var token = ledger.intake(owner, facility).egg(specimen);
-			if (token == null || token.version() != version || !token.species().equals(species)) return true;
+			var intake = ledger.intake(owner, facility);
+			var token = intake.egg(specimen);
+			if (token == null || !token.specimen().equals(specimen) || token.version() != version || !token.species().equals(species)
+					|| token.relocated() || token.unit().isPresent() || token.origin().isPresent()) return true;
 			if (existing != null) return existing instanceof ItemEntity drop && drop.getItem().is(FacilityBlocks.EGG.get())
 					&& token.equals(drop.getItem().get(FacilityBlocks.TOKEN.get()));
 			var stack = new ItemStack(FacilityBlocks.EGG.get());
 			stack.set(FacilityBlocks.TOKEN.get(), token);
 			var drop = new ItemEntity(level, center.x, center.y, center.z, stack);
 			drop.setUUID(id);
-			return level.addFreshEntity(drop);
+			if (!level.addFreshEntity(drop)) return false;
+			if (!token.equals(intake.egg(specimen))) drop.discard();
+			return true;
 		}
 	}
 

@@ -148,13 +148,16 @@ public final class WildClaims extends SavedData {
 		var account = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
 		if (original == null && account == null) return false;
 		var type = BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType());
+		var ledger = FacilityLedger.get(server);
 		var specimen = registered;
 		var claim = original;
 		if (account != null) {
 			var origin = tag.read("containment:core", StationNode.Link.CODEC);
-			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(entity);
-			if (!specimen.equals(registered) && state.claims.containsKey(specimen)) return false;
-			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", 0), false, 0, Optional.empty(), origin);
+			specimen = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(null);
+			if (specimen == null || original != null || state.claims.containsKey(specimen)
+					|| origin.isPresent() == tag.getBooleanOr("containment:breached", false)) return false;
+			claim = new Claim(account, type, entity, tag.getLongOr("containment:version", -1), false, 0, Optional.empty(), origin);
+			if (!ledger.canShell(specimen, claim)) return false;
 		}
 		if (claim.shell || !claim.species.equals(type) || claim.version < 0 || claim.version >= Long.MAX_VALUE - 2) return false;
 		var shell = EggShell.TYPE.get().create(level, EntitySpawnReason.COMMAND);
@@ -164,6 +167,10 @@ public final class WildClaims extends SavedData {
 		shell.bind(specimen, next);
 		shell.setPos(subject.position());
 		if (!level.addFreshEntity(shell)) return false;
+		if (account != null && !ledger.canShell(specimen, claim)) {
+			shell.discard();
+			return false;
+		}
 		if (original != null && !state.remove(registered, original)) {
 			shell.discard();
 			return false;
@@ -174,7 +181,6 @@ public final class WildClaims extends SavedData {
 			return false;
 		}
 		state.setDirty();
-		var ledger = FacilityLedger.get(server);
 		var previous = ledger.retireShell(claim.facility, specimen, claim);
 		ledger.suppress(claim.facility, entity, FacilitySettings.get(server).incidents().birdResearch());
 		if (previous != null) {

@@ -16,6 +16,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
@@ -33,6 +34,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -51,6 +53,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -73,6 +76,7 @@ class EmployeeDutyTest {
 		var equipped = ModList.get().isLoaded("ego_equipment");
 		UUID facility;
 		UUID member;
+		RoomOccupancy previous;
 		try (var server = HeadlessTestServer.start(directory)) {
 			server.loadTickingChunk(CORE);
 			var owner = supervisor(server, profile);
@@ -103,6 +107,11 @@ class EmployeeDutyTest {
 			var core = assertInstanceOf(StationNode.class, owner.level().getBlockEntity(CORE));
 			assertEquals(facility, core.facility());
 			checkDispatch(server, core, employee, owner, other);
+			previous = checkCoreRemoval(server, core);
+		}
+		try (var server = HeadlessTestServer.start(directory)) {
+			server.loadTickingChunk(CORE);
+			checkRecovery(server, supervisor(server, profile), facility, previous);
 		}
 	}
 
@@ -337,6 +346,80 @@ class EmployeeDutyTest {
 		assertEquals(InteractionResult.PASS, employee.interact(owner, HAND, Vec3.ZERO));
 		assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(CORE).inflate(8),
 				drop -> SUIT.equals(BuiltInRegistries.ITEM.getKey(drop.getItem().getItem()))).isEmpty());
+	}
+
+	private static RoomOccupancy checkCoreRemoval(HeadlessTestServer server, StationNode core) {
+		var level = server.overworld();
+		var ledger = FacilityLedger.get(server);
+		var facility = core.facility();
+		var unit = core.link().unit();
+		var previous = ledger.occupancy(facility, unit);
+		assertNotNull(previous);
+		assertNotNull(level.getEntity(previous.entity()));
+		var rejected = new ArrayList<UUID>();
+		Consumer<EntityJoinLevelEvent> reject = event -> {
+			if (event.getEntity() instanceof ItemEntity drop && drop.getItem().is(FacilityBlocks.EGG.get())) {
+				rejected.add(drop.getUUID());
+				event.setCanceled(true);
+			}
+		};
+		NeoForge.EVENT_BUS.addListener(reject);
+		try {
+			assertTrue(level.removeBlock(CORE, false));
+		} finally {
+			NeoForge.EVENT_BUS.unregister(reject);
+		}
+		assertEquals(1, rejected.size());
+		assertNull(level.getEntity(rejected.getFirst()));
+		assertNull(level.getEntity(previous.entity()));
+		assertTrue(ledger.occupancy(facility, unit).vacant());
+		return previous;
+	}
+
+	private static void checkRecovery(HeadlessTestServer server, ServerPlayer owner, UUID facility, RoomOccupancy previous) {
+		var level = server.overworld();
+		var ledger = FacilityLedger.get(server);
+		var program = new WorkProgram(1, Map.of(WorkOpportunity.INSTINCT, 1D), List.of(), 1, 1, true);
+		WorkPrograms.current(server).apply(Map.of(COW, program), server.getResourceManager(), null);
+		server.tick(41);
+		var eggs = level.getEntitiesOfClass(ItemEntity.class, new AABB(CORE).inflate(2),
+				drop -> drop.getItem().is(FacilityBlocks.EGG.get()));
+		assertEquals(1, eggs.size());
+		var stack = eggs.getFirst().getItem().copy();
+		eggs.getFirst().discard();
+		var token = stack.get(FacilityBlocks.TOKEN.get());
+		assertNotNull(token);
+		assertEquals(previous.specimen(), token.specimen());
+		assertEquals(previous.revision() + 1, token.version());
+		var replacement = station(owner, CORE, FacilityBlocks.CORE.get());
+		replacement.ensureFacility(owner, FacilityService.find(server).orElseThrow());
+		assertNotEquals(previous.core().unit(), replacement.link().unit());
+		var expected = new LegacyDeliveries.Pending(facility, owner.getUUID(), COW, previous.core().position(), token.version(), false);
+		assertEquals(expected.identity(token.specimen()), eggs.getFirst().getUUID());
+		var stranger = UUID.randomUUID();
+		assertNull(ledger.issuer(stranger, ledger.create(stranger), replacement.link(), token));
+		var wrongVersion = new Intake.Egg(COW, token.specimen(), token.version() - 1, false, Optional.empty(), Optional.empty());
+		assertNull(ledger.issuer(owner.getUUID(), replacement.facility(), replacement.link(), wrongVersion));
+		var copy = stack.copy();
+		assertTrue(replacement.accessible(owner), "Supervisor must be at the new core");
+		assertSame(ledger.intake(owner.getUUID(), facility), ledger.issuer(owner.getUUID(), replacement.facility(), replacement.link(), token));
+		var room = FacilityRoom.scan(level, replacement);
+		assertNotNull(room, "The rebuilt room must have a valid airlock");
+		var door = FacilityBlocks.DOOR.get();
+		door.setOpen(owner, level, level.getBlockState(GATE), GATE, true);
+		assertFalse(SpecimenIntake.place(owner, replacement, stack));
+		assertEquals(token, ledger.intake(owner.getUUID(), facility).egg(token.specimen()));
+		assertEquals(1, stack.getCount());
+		door.setOpen(owner, level, level.getBlockState(GATE), GATE, false);
+		assertTrue(SpecimenIntake.candidates(server).contains(token.species()), token.species().toString());
+		assertTrue(level.getEntitiesOfClass(Mob.class, room.bounds(), mob -> mob.getType() == EntityType.COW).isEmpty());
+		assertTrue(SpecimenIntake.place(owner, replacement, stack));
+		assertTrue(stack.isEmpty());
+		assertNull(ledger.intake(owner.getUUID(), facility).egg(token.specimen()));
+		var occupied = ledger.occupancy(replacement.facility(), replacement.link().unit());
+		assertEquals(previous.specimen(), occupied.specimen());
+		assertEquals(token.version() + 1, occupied.revision());
+		assertNull(ledger.issuer(owner.getUUID(), replacement.facility(), replacement.link(), copy.get(FacilityBlocks.TOKEN.get())));
 	}
 
 	private static void checkRoster(ServerLevel level, StationNode core, ServerPlayer owner, Employee employee,

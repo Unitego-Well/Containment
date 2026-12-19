@@ -204,7 +204,7 @@ final class LegacyFacilities extends SavedData {
 			if (subject == null) return Optional.empty();
 			var state = subject.getStringOr("state", "");
 			if (subject.read("unit", GlobalPos.CODEC).filter(position::equals).isEmpty()
-					|| !subject.read("unit_id", UUIDUtil.CODEC).orElse(id).equals(id)) return Optional.empty();
+					|| subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
 			var entity = subject.read("entity", UUIDUtil.CODEC).orElse(null);
 			var species = subject.read("definition", Identifier.CODEC).orElse(null);
 			version = subject.getLongOr("claim_version", -1);
@@ -213,15 +213,14 @@ final class LegacyFacilities extends SavedData {
 			if ("REVIVING".equals(state) || "RELOCATING".equals(state)) {
 				boolean relocating = "RELOCATING".equals(state);
 				long deadline = subject.getLongOr(relocating ? "migration_expire_game_time" : "revive_expire_game_time", 0);
-				if (deadline < 0 || relocating && entity == null || version >= Long.MAX_VALUE - 1
-						|| subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
+				if (deadline < 0 || relocating && entity == null || version >= Long.MAX_VALUE - 1) return Optional.empty();
 				recovery = new Recovery(specimenId, species, Optional.ofNullable(entity), deadline, relocating);
-			} else if ("DORMANT_EGG".equals(state) || "WILD_EGG_SHELL".equals(state)) {
-				if (subject.read("unit_id", UUIDUtil.CODEC).filter(id::equals).isEmpty()) return Optional.empty();
-			} else if (entity == null) return Optional.empty();
-			else if ("BREACHED".equals(state)) breached = entity;
-			else if ("CONTAINED".equals(state)) claim = new StationNode.Claim(entity, species);
-			else return Optional.empty();
+			} else if (!"DORMANT_EGG".equals(state) && !"WILD_EGG_SHELL".equals(state)) {
+				if (entity == null) return Optional.empty();
+				if ("BREACHED".equals(state)) breached = entity;
+				else if ("CONTAINED".equals(state)) claim = new StationNode.Claim(entity, species);
+				else return Optional.empty();
+			}
 		}
 		return FacilityLedger.get(server).importAccount(facility, owner, account, ToolPrograms.current(server), this)
 				? Optional.of(new Core(owner, claim, version, counter, cooldown, breached, recovery)) : Optional.empty();

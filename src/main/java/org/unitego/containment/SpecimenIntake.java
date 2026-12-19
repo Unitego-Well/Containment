@@ -119,14 +119,14 @@ final class SpecimenIntake {
 	}
 
 	static boolean place(ServerPlayer actor, StationNode node, ItemStack stack) {
-		if (!node.accessible(actor) || node.claim() != null || node.recovering() || node.facility() == null) return false;
+		if (!node.accessible(actor) || node.kind() != StationBlock.Kind.CORE || node.claim() != null || node.recovering()
+				|| node.facility() == null || !stack.is(FacilityBlocks.EGG.get())) return false;
 		var egg = stack.get(FacilityBlocks.TOKEN.get());
-		if (egg == null || egg.origin().filter(origin -> !origin.equals(node.link().position())).isPresent()
-				|| egg.unit().filter(id -> !id.equals(node.link().unit())).isPresent()) return false;
+		if (egg == null) return false;
 		var level = actor.level();
 		var server = level.getServer();
 		var ledger = FacilityLedger.get(server);
-		var intake = ledger.intake(actor.getUUID(), node.facility());
+		var intake = ledger.issuer(actor.getUUID(), node.facility(), node.link(), egg);
 		if (intake == null || !intake.consume(egg)) return false;
 		boolean placed = false;
 		try {
