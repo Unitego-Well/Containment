@@ -149,7 +149,7 @@ class IndependentWorldTest {
 			delivered = checkPendingDeliveries(server, profile.id());
 			member = checkConductor(server, profile.id());
 			server.tick(5);
-			assertEquals(6F, CombatShields.remaining(cow, Channel.PHYSICS));
+			assertEquals(8F, CombatShields.remaining(cow, Channel.PHYSICS));
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
 		try (var server = HeadlessTestServer.start(directory)) {
@@ -189,12 +189,12 @@ class IndependentWorldTest {
 			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
 			assertEquals(0.5D, restored.getAttribute(CombatAttributes.DAMAGE_TAKEN).getBaseValue());
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
-			assertEquals(new CombatAttachments.Balances(7, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
+			assertEquals(new CombatAttachments.Balances(8.5F, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
 			var state = restored.getData(CombatAttachments.BREAK);
 			assertFalse(state.getBooleanOr("panic_broken", true));
 			assertTrue(state.getBooleanOr("soul_broken", false));
 			assertEquals("example:custom", state.getStringOr("panic_type", ""));
-			assertEquals(6F, CombatShields.remaining(restored, Channel.PHYSICS));
+			assertEquals(8F, CombatShields.remaining(restored, Channel.PHYSICS));
 			var snapshot = assertInstanceOf(Remains.class, server.overworld().getEntity(remains));
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);

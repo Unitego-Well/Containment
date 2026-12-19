@@ -28,7 +28,7 @@ final class WorkRetaliation {
 	}
 
 	private static void hurt(ServerLevel level, LivingEntity worker, LivingEntity subject, WorkRisk risk) {
-		float total = CombatResources.resolve(worker, risk.retaliation());
+		float total = CombatResources.resolve(worker, subject, risk.retaliation());
 		if (total > 0) CombatShields.hurtResolved(level, worker, worker.damageSources().mobAttack(subject), total);
 	}
 }

@@ -222,7 +222,7 @@ final class Violet extends PathfinderMob implements Enemy, CombatParticipant, Co
 	}
 
 	boolean damage(ServerLevel world, LivingEntity target, float amount) {
-		var health = CombatResources.resolve(target, Map.of(Channel.EROSION, amount));
+		var health = CombatResources.resolve(target, this, Map.of(Channel.EROSION, amount));
 		return health > 0 && CombatShields.hurtResolved(world, target, damageSources().mobAttack(this), health);
 	}
 

@@ -485,6 +485,35 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void failedWorkUsesTheSpecimenOutputAndTheWorkersDefenseBeforeLosingMind() {
+			var programs = new WorkPrograms();
+			var data = pack("containment/work_programs", COW, """
+					{"boxes":1,"preferences":{"extra:study":0},"risk":{"retaliation":{"spirit":10}}}
+					""");
+			programs.apply(programs.prepare(data, null), data, null);
+			doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
+			var state = new CompoundTag();
+			state.putString("panic_type", "lobecorp:atrophied");
+			when(specimen.getExistingDataOrNull(CombatAttachments.BREAK)).thenReturn(state);
+			when(specimen.getExistingDataOrNull(CombatAttachments.RESOURCES)).thenReturn(new CombatAttachments.Balances(-1, 20, 20, 20));
+			when(specimen.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+			when(specimen.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+			var taken = new AttributeInstance(CombatAttributes.DAMAGE_TAKEN, ignored -> {});
+			taken.setBaseValue(0.5);
+			doReturn(EntityType.PLAYER).when(player).getType();
+			when(player.getAttribute(CombatAttributes.DAMAGE_TAKEN)).thenReturn(taken);
+			when(player.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+			when(player.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+			when(player.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(2D);
+			when(player.getAttributeValue(CombatAttributes.SPIRIT_DEFENSE)).thenReturn(1D);
+			reserve();
+			move(INSIDE);
+			advance(280);
+			assertEquals(13, player.getPersistentData().getFloatOr("containment:rationality", -1));
+			verify(player, never()).hurtServer(eq(level), any(), anyFloat());
+		}
+
+		@Test
 		void fatalRetaliationCancelsBeforeTheLastBoxCanSettle() {
 			var programs = new WorkPrograms();
 			var data = pack("containment/work_programs", COW, """

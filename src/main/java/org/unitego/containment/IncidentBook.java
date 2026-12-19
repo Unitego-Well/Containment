@@ -197,7 +197,7 @@ final class IncidentBook {
 		var book = ledger.incidents(facility);
 		if (book == null || !book.retaliate(subject.getUUID(), server.overworld().getGameTime(), rules.swanCooldown())) return;
 		ledger.setDirty();
-		float overflow = CombatResources.resolve(attacker, Map.of(Channel.SPIRIT, rules.swanDamage()));
+		float overflow = CombatResources.resolve(attacker, subject, Map.of(Channel.SPIRIT, rules.swanDamage()));
 		if (overflow > 0) CombatShields.hurtResolved(level, attacker, subject.damageSources().indirectMagic(subject, subject), overflow);
 	}
 }
