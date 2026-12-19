@@ -13,18 +13,26 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
+import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
@@ -32,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -120,6 +129,188 @@ class CoreRecoveryTest {
 		var event = new EntityJoinLevelEvent(subject, other, true);
 		IncidentBook.join(event);
 		return event.isCanceled();
+	}
+
+	@Nested
+	class SharedSpecimens {
+		private final LivingEntity proxy = mock(LivingEntity.class, withSettings().extraInterfaces(SpecimenIdentity.class));
+		private final SpecimenIdentity binding = (SpecimenIdentity) proxy;
+		private final Identifier otherSpecies = Identifier.parse("minecraft:cow");
+		private final FacilityRoom enclosure = mock(FacilityRoom.class);
+
+		@BeforeEach void replaceWithSharedType() {
+			doReturn(EntityType.COW).when(proxy).getType();
+			when(proxy.getUUID()).thenReturn(entity);
+			when(proxy.isAlive()).thenReturn(true);
+			when(proxy.level()).thenReturn(world);
+			when(proxy.blockPosition()).thenReturn(POS.above());
+			when(proxy.getPersistentData()).thenReturn(data);
+			when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+			when(world.getEntity(entity)).thenReturn(proxy);
+			when(enclosure.loaded(world)).thenReturn(true);
+			when(enclosure.inside(POS.above())).thenReturn(true);
+			when(enclosure.bounds()).thenReturn(new AABB(POS.above()));
+			when(world.getEntitiesOfClass(eq(LivingEntity.class), any(), any())).thenAnswer(call -> {
+				Predicate<LivingEntity> filter = call.getArgument(2);
+				return filter.test(proxy) ? List.of(proxy) : List.of();
+			});
+		}
+
+		@Test void workClaimsAndDemolitionRecheckTheLiveBindingBeforeCommitting() {
+			var work = new StationWork(core);
+			assertTrue(core.claim().present(world, enclosure));
+			assertSame(proxy, work.specimen(world));
+			when(binding.definitionId()).thenReturn(Optional.empty());
+			assertFalse(core.claim().present(world, enclosure));
+			assertNull(work.specimen(world));
+			assertFalse(core.decreaseCounter(proxy, RISK, enclosure));
+			assertFalse(core.release(player, service));
+			when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+			remove();
+			assertEquals(room, current());
+			assertNull(intake().egg(specimen));
+			verify(proxy, never()).discard();
+			when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+			remove();
+			verify(proxy).discard();
+			assertEquals(SPECIES, intake().egg(specimen).species());
+			assertTrue(current().vacant());
+		}
+
+		@Test void pendingDepartureSurvivesAnUnboundOrConflictingRejoin() {
+			when(world.getEntity(entity)).thenReturn(null);
+			remove();
+			restart();
+			when(binding.definitionId()).thenReturn(Optional.empty());
+			assertFalse(ledger.retireOnJoin(facility, proxy));
+			when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+			assertFalse(ledger.retireOnJoin(facility, proxy));
+			when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+			assertTrue(ledger.retireOnJoin(facility, proxy));
+			assertFalse(ledger.retireOnJoin(facility, proxy));
+		}
+
+		@Test void recallMatchesTheDefinitionAndBothIdentityMarkersAfterRestart() {
+			assertTrue(core.decreaseCounter(proxy, RISK, enclosure));
+			ledger.incidents(facility).recallAll(1200);
+			restart();
+			when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+			assertFalse(ledger.retireOnJoin(facility, proxy));
+			when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+			data.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, UUID.randomUUID());
+			assertFalse(ledger.retireOnJoin(facility, proxy));
+			data.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, specimen);
+			assertTrue(ledger.retireOnJoin(facility, proxy));
+		}
+
+		@Test void recoveryOnlyReattachesTheOriginalSharedEntityAndNeverRecreatesAMissingTransfer() {
+			assertTrue(core.release(player, service));
+			data.remove("containment:specimen");
+			var pending = new LegacyFacilities.Recovery(specimen, SPECIES, Optional.of(entity), 0);
+			try (var rooms = mockStatic(FacilityRoom.class)) {
+				rooms.when(() -> FacilityRoom.scan(world, core)).thenReturn(enclosure);
+				when(binding.definitionId()).thenReturn(Optional.empty());
+				SpecimenIntake.recover(world, core, pending);
+				SpecimenIntake.recover(world, core, new LegacyFacilities.Recovery(specimen, SPECIES, Optional.empty(), 0, true));
+				assertNull(core.claim());
+				when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+				data.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, UUID.randomUUID());
+				SpecimenIntake.recover(world, core, pending);
+				assertNull(core.claim());
+				assertFalse(data.contains("containment:specimen"));
+				data.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, specimen);
+				SpecimenIntake.recover(world, core, pending);
+				assertEquals(new StationNode.Claim(entity, SPECIES), core.claim());
+				assertEquals(specimen, current().specimen());
+				verify(world, never()).addFreshEntity(any());
+			}
+		}
+
+		@Test void registrationKeepsTheWildReservationUntilItsDefinitionMatches() {
+			assertTrue(core.release(player, service));
+			var wild = WildClaims.get(server);
+			data.remove("containment:specimen");
+			data.store(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC, specimen);
+			when(binding.definitionId()).thenReturn(Optional.empty());
+			assertFalse(WildClaims.reserve(player, facility, proxy));
+			when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+			assertTrue(WildClaims.reserve(player, facility, proxy));
+			var slot = wild.find(specimen, 0);
+			assertEquals(SPECIES, slot.species());
+			assertEquals(SPECIES, slot.region().orElseThrow().species());
+			try (var rooms = mockStatic(FacilityRoom.class)) {
+				rooms.when(() -> FacilityRoom.scan(world, core)).thenReturn(enclosure);
+				when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+				assertFalse(WildClaims.releaseForCapture(world, proxy, facility));
+				when(binding.definitionId()).thenReturn(Optional.empty());
+				assertFalse(core.register(world, service));
+				assertSame(slot, wild.find(specimen, 0));
+				when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+				assertTrue(core.register(world, service));
+				assertNull(wild.find(specimen, 0));
+				assertEquals(new StationNode.Claim(entity, SPECIES), core.claim());
+				assertEquals(specimen, current().specimen());
+			}
+		}
+
+		@Test void deathRequiresTheOccupiedDefinitionBeforeIssuingAShell() {
+			when(world.isLoaded(POS)).thenReturn(true);
+			when(world.enabledFeatures()).thenReturn(FeatureFlags.DEFAULT_FLAGS);
+			when(world.addFreshEntity(any(EggShell.class))).thenReturn(true);
+			when(proxy.getRemovalReason()).thenReturn(Entity.RemovalReason.KILLED);
+			when(proxy.isAlive()).thenReturn(false);
+			when(proxy.position()).thenReturn(Vec3.atCenterOf(POS.above()));
+			var killed = new EntityLeaveLevelEvent(proxy, world);
+			var wild = WildClaims.get(server);
+			var shellId = UUID.randomUUID();
+			try (var shells = mockConstruction(EggShell.class, (shell, context) -> when(shell.getUUID()).thenReturn(shellId))) {
+				when(binding.definitionId()).thenReturn(Optional.empty());
+				WildClaims.removed(killed);
+				when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+				WildClaims.removed(killed);
+				assertTrue(shells.constructed().isEmpty());
+				assertEquals(room, current());
+				when(binding.definitionId()).thenReturn(Optional.of(SPECIES));
+				WildClaims.removed(killed);
+				WildClaims.removed(killed);
+				assertEquals(1, shells.constructed().size());
+				assertEquals(new WildClaims.Claim(facility, SPECIES, shellId, 42, true, 0,
+						Optional.empty(), Optional.of(room.core())), wild.find(specimen, 0));
+				assertTrue(current().vacant());
+			}
+		}
+
+		@Test void channelledToolStopsImmediatelyWhenItsSharedBindingDisappears() {
+			var tools = ToolPrograms.current(server);
+			var rule = new ToolProgram(ToolProgram.Mode.CHANNELLED, 30, 0, Optional.empty(), List.of(), true);
+			tools.apply(Map.of(SPECIES, rule), null, null);
+			assertTrue(ledger.begin(owner, facility, 10));
+			when(world.isLoaded(POS)).thenReturn(true);
+			when(player.blockPosition()).thenReturn(POS.above());
+			try (var rooms = mockStatic(FacilityRoom.class)) {
+				rooms.when(() -> FacilityRoom.scan(world, core)).thenReturn(enclosure);
+				assertTrue(tools.use(player, core, false));
+				assertTrue(tools.held(player, core));
+				when(world.getGameTime()).thenReturn(1L);
+				when(binding.definitionId()).thenReturn(Optional.empty());
+				tools.tick(server);
+				assertFalse(tools.held(player, core));
+			}
+		}
+
+		@Test void aConflictingDefinitionCannotAuthorizeASealedTransfer() {
+			var inventory = mock(Inventory.class);
+			when(player.getInventory()).thenReturn(inventory);
+			when(world.isLoaded(POS)).thenReturn(true);
+			when(binding.definitionId()).thenReturn(Optional.of(otherSpecies));
+			try (var rooms = mockStatic(FacilityRoom.class)) {
+				rooms.when(() -> FacilityRoom.scan(world, core)).thenReturn(enclosure);
+				assertFalse(SpecimenIntake.seal(player, core));
+				assertEquals(room, current());
+				assertNull(intake().egg(specimen));
+				verify(proxy, never()).discard();
+			}
+		}
 	}
 
 	@Test void breakingTheCoreRetiresTheExactLiveEntityAndQueuesOneUnboundTicket() {

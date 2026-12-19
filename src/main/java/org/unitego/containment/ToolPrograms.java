@@ -6,7 +6,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
@@ -92,9 +91,9 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 		if (rule == null || returning != (lease != null) || lease != null && (!held(actor, node) || lease.shift != shift
 				|| now <= lease.start || now - lease.start >= rule.duration())) return false;
 		var room = FacilityRoom.scan(actor.level(), node);
-		if (room == null || room.open() || !claim.present(actor.level(), room)
-				|| rule.mode() == Mode.CHANNELLED && !room.inside(actor.blockPosition())) return false;
-		var subject = (LivingEntity) actor.level().getEntity(claim.entity());
+		if (room == null || room.open() || rule.mode() == Mode.CHANNELLED && !room.inside(actor.blockPosition())) return false;
+		var subject = claim.inRoom(actor.level(), room);
+		if (subject == null) return false;
 		var state = subject.getPersistentData();
 		if (state.getLongOr("containment:used", -1) == now) return false;
 		state.putLong("containment:used", now);
@@ -160,8 +159,9 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 		if (!actor.isAlive() || actor.isSpectator() || !ledger.active(owner, lease.facility)
 				|| lease.shift != ledger.shiftRevision(lease.facility) || !checkReceipt(actor, lease, false)) return false;
 		var node = lease.core.resolve(actor.level(), owner);
-		if (node == null || node.version() != lease.version || node.claim() == null
-				|| !(actor.level().getEntity(node.claim().entity()) instanceof LivingEntity subject) || !subject.isAlive()) return false;
+		if (node == null || node.version() != lease.version || node.claim() == null) return false;
+		var subject = node.claim().live(actor.level());
+		if (subject == null) return false;
 		long elapsed = now - lease.start;
 		if (elapsed < 0 || elapsed >= lease.rule.duration()) {
 			invoke(lease.rule, new Context(actor, lease.facility, subject, Phase.EXPIRE, elapsed));
@@ -169,7 +169,7 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 		}
 		if (lease.rule.mode() == Mode.CHANNELLED && elapsed % 10 == 0) {
 			var room = FacilityRoom.scan(actor.level(), node);
-			if (room == null || room.open() || !room.inside(actor.blockPosition()) || !node.claim().present(actor.level(), room)) return false;
+			if (room == null || room.open() || !room.inside(actor.blockPosition()) || !room.inside(subject.blockPosition())) return false;
 		}
 		return invoke(lease.rule, new Context(actor, lease.facility, subject, Phase.TICK, elapsed));
 	}

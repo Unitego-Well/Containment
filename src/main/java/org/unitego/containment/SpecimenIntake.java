@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -19,20 +20,40 @@ import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 
 final class SpecimenIntake {
+	static Optional<Identifier> supported(FacilityService service, LivingEntity subject) {
+		return SpecimenIdentity.resolve(subject).filter(id -> service.program(id).isPresent() || service.tool(id).isPresent());
+	}
+
+	static UUID specimenId(LivingEntity subject) {
+		var data = subject.getPersistentData();
+		if (data.contains("containment:specimen")) {
+			var current = data.read("containment:specimen", UUIDUtil.CODEC).orElse(null);
+			return current != null && CoreRecovery.matchesLegacyMarker(data, current) ? current : null;
+		}
+		if (data.contains(CoreRecovery.LEGACY_SPECIMEN)) return data.read(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC).orElse(null);
+		return subject.getUUID();
+	}
+
+	private static Optional<EntityType<?>> summonable(Identifier id) {
+		return BuiltInRegistries.ENTITY_TYPE.getOptional(id).filter(type -> type != EntityType.PLAYER
+				&& type != Employees.TYPE.get() && type.canSummon());
+	}
+
 	static List<Identifier> candidates(MinecraftServer server) {
 		return Stream.concat(WorkPrograms.current(server).species().stream(), ToolPrograms.current(server).species().stream())
-				.filter(id -> BuiltInRegistries.ENTITY_TYPE.getOptional(id).filter(type -> type != EntityType.PLAYER
-						&& type != Employees.TYPE.get() && type.canSummon()).isPresent()).distinct().sorted().toList();
+				.filter(id -> summonable(id).isPresent()).distinct().sorted().toList();
 	}
 
 	static boolean extract(ServerPlayer actor, UUID account) {
@@ -92,16 +113,22 @@ final class SpecimenIntake {
 		int slot = actor.getInventory().getFreeSlot();
 		if (slot < 0 || intake == null || ledger.active(actor.getUUID(), node.facility())) return false;
 		var room = FacilityRoom.scan(level, node);
-		if (room == null || room.open() || !node.claim().present(level, room)) return false;
-		var subject = (LivingEntity) level.getEntity(node.claim().entity());
-		if (subject.isPassenger() || subject.isVehicle() || subject.getPersistentData().getLongOr("containment:relocate", 0) > level.getGameTime()) return false;
+		if (room == null || room.open()) return false;
+		var subject = node.claim().inRoom(level, room);
+		if (subject == null || subject.isPassenger() || subject.isVehicle()
+				|| subject.getPersistentData().getLongOr("containment:relocate", 0) > level.getGameTime()) return false;
 		var report = new ProblemReporter.Collector();
 		var output = TagValueOutput.createWithContext(report, level.registryAccess());
-		subject.saveWithoutId(output);
+		if (subject instanceof SpecimenIdentity) {
+			if (!subject.save(output)) return false;
+		} else {
+			subject.saveWithoutId(output);
+		}
 		if (!report.isEmpty()) return false;
 		var stack = new ItemStack(FacilityBlocks.EGG.get());
 		var species = node.claim().species();
-		var identity = subject.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElse(subject.getUUID());
+		var identity = specimenId(subject);
+		if (identity == null) return false;
 		var egg = intake.seal(species, identity, node.version(), output.buildResult());
 		if (egg == null) return false;
 		stack.set(FacilityBlocks.TOKEN.get(), egg);
@@ -131,23 +158,12 @@ final class SpecimenIntake {
 		boolean placed = false;
 		try {
 			var room = FacilityRoom.scan(level, node);
-			if (room == null || room.open() || !candidates(server).contains(egg.species())) return false;
+			if (room == null || room.open()) return false;
 			var service = FacilityService.find(server).orElseThrow();
-			if (!level.getEntitiesOfClass(LivingEntity.class, room.bounds(), living -> {
-				var key = BuiltInRegistries.ENTITY_TYPE.getKey(living.getType());
-				return living.isAlive() && room.inside(living.blockPosition()) && (service.program(key).isPresent() || service.tool(key).isPresent());
-			}).isEmpty()) return false;
-			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(egg.species()).orElseThrow();
-			if (!(type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity specimen)) return false;
-			var saved = intake.snapshot(egg);
-			if (saved != null) {
-				var report = new ProblemReporter.Collector();
-				specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
-				var identity = specimen.getPersistentData().read("containment:specimen", UUIDUtil.CODEC).orElse(specimen.getUUID());
-				if (!report.isEmpty() || !specimen.isAlive() || !egg.specimen().equals(identity) && !egg.specimen().equals(specimen.getUUID())) return false;
-				specimen.getPersistentData().putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(server).relocationCooldown());
-			}
-			if (saved == null) specimen.getPersistentData().store("containment:specimen", UUIDUtil.CODEC, egg.specimen());
+			if (service.program(egg.species()).isEmpty() && service.tool(egg.species()).isEmpty()) return false;
+			if (!occupants(level, room, service).isEmpty()) return false;
+			var specimen = restore(level, egg, intake.snapshot(egg));
+			if (specimen == null) return false;
 			placed = spawn(level, node, service, room, specimen, egg.version());
 			if (!placed) return false;
 			intake.finish(egg);
@@ -159,31 +175,54 @@ final class SpecimenIntake {
 		}
 	}
 
+	private static List<LivingEntity> occupants(ServerLevel level, FacilityRoom room, FacilityService service) {
+		return level.getEntitiesOfClass(LivingEntity.class, room.bounds(), subject -> subject.isAlive()
+				&& room.inside(subject.blockPosition()) && supported(service, subject).isPresent());
+	}
+
+	private static LivingEntity restore(ServerLevel level, Intake.Egg egg, CompoundTag saved) {
+		// Older dedicated snapshots used saveWithoutId. Shared snapshots retain the actual factory ID.
+		var typeId = saved != null && saved.contains("id") ? saved.read("id", Identifier.CODEC).orElse(null) : egg.species();
+		if (typeId == null) return null;
+		var type = summonable(typeId).orElse(null);
+		if (type == null || !(type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity specimen)) return null;
+		if (saved == null) {
+			specimen.getPersistentData().store("containment:specimen", UUIDUtil.CODEC, egg.specimen());
+		} else {
+			if (!typeId.equals(egg.species()) && !(specimen instanceof SpecimenIdentity)) return null;
+			var report = new ProblemReporter.Collector();
+			specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
+			var data = specimen.getPersistentData();
+			if (!report.isEmpty() || !specimen.isAlive() || !egg.specimen().equals(specimenId(specimen))) return null;
+			data.putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(level.getServer()).relocationCooldown());
+		}
+		return SpecimenIdentity.matches(specimen, egg.species()) ? specimen : null;
+	}
+
 	static void recover(ServerLevel level, StationNode node, LegacyFacilities.Recovery pending) {
+		if (pending.relocating() && pending.entity().isEmpty()) return;
 		var service = FacilityService.find(level.getServer()).orElseThrow();
 		var species = pending.species();
 		if (service.program(species).isEmpty() && service.tool(species).isEmpty()) return;
 		var room = FacilityRoom.scan(level, node);
 		if (room == null || room.open() || !room.loaded(level)) return;
-		var occupants = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity -> {
-			var id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-			return entity.isAlive() && room.inside(entity.blockPosition()) && (service.program(id).isPresent() || service.tool(id).isPresent());
-		});
+		var occupants = occupants(level, room, service);
 		if (pending.entity().isPresent()) {
 			if (occupants.size() != 1) return;
 			var subject = occupants.getFirst();
-			if (!subject.getUUID().equals(pending.entity().get()) || !species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType()))) return;
+			if (!subject.getUUID().equals(pending.entity().get()) || !SpecimenIdentity.matches(subject, species)) return;
 			var data = subject.getPersistentData();
 			if (data.getLongOr("containment:version", 0) > node.version()
-					|| data.read("containment:core", StationNode.Link.CODEC).filter(link -> !link.equals(node.link())).isPresent()) return;
+					|| data.contains("containment:core") && data.read("containment:core", StationNode.Link.CODEC).filter(node.link()::equals).isEmpty()
+					|| !CoreRecovery.matchesLegacyMarker(data, pending.specimen())) return;
 			var existing = data.read("containment:specimen", UUIDUtil.CODEC);
-			if (existing.isPresent() && !existing.get().equals(pending.specimen())) return;
+			if (data.contains("containment:specimen") && existing.filter(pending.specimen()::equals).isEmpty()) return;
 			data.store("containment:specimen", UUIDUtil.CODEC, pending.specimen());
 			if (!node.assign(subject, service, node.version()) && existing.isEmpty()) data.remove("containment:specimen");
 		} else if (occupants.isEmpty()) {
-			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(species).orElse(null);
-			if (type == null || type == EntityType.PLAYER || type == Employees.TYPE.get() || !type.canSummon()) return;
-			if (type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity subject) {
+			var type = summonable(species).orElse(null);
+			if (type != null && type.create(level, EntitySpawnReason.COMMAND) instanceof LivingEntity subject
+					&& SpecimenIdentity.matches(subject, species)) {
 				subject.setUUID(pending.specimen());
 				spawn(level, node, service, room, subject, node.version());
 			}

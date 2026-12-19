@@ -21,6 +21,7 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 import net.neoforged.neoforge.common.NeoForge;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
 import org.unitego.seedoflight.api.containment.WorkIncidentEvent;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
@@ -51,11 +52,20 @@ final class StationNode extends BlockEntity {
 				Identifier.CODEC.fieldOf("species").forGetter(Claim::species)
 		).apply(fields, Claim::new));
 
-		boolean present(ServerLevel level, FacilityRoom room) {
-			return level.getEntity(entity) instanceof LivingEntity specimen && specimen.isAlive()
-					&& species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()))
-					&& room.inside(specimen.blockPosition());
+		boolean matches(LivingEntity subject) {
+			return entity.equals(subject.getUUID()) && SpecimenIdentity.matches(subject, species);
 		}
+
+		LivingEntity live(ServerLevel level) {
+			return level.getEntity(entity) instanceof LivingEntity subject && subject.isAlive() && matches(subject) ? subject : null;
+		}
+
+		LivingEntity inRoom(ServerLevel level, FacilityRoom room) {
+			var subject = live(level);
+			return subject != null && room.inside(subject.blockPosition()) ? subject : null;
+		}
+
+		boolean present(ServerLevel level, FacilityRoom room) { return inRoom(level, room) != null; }
 	}
 
 	private UUID owner;
@@ -230,32 +240,36 @@ final class StationNode extends BlockEntity {
 		if (room == null || room.open()) return false;
 		var candidates = level.getEntitiesOfClass(LivingEntity.class, room.bounds(), entity ->
 				!(entity instanceof Player || entity instanceof Employee) && entity.isAlive() && room.inside(entity.blockPosition())
-						&& supported(service, entity));
+						&& SpecimenIntake.supported(service, entity).isPresent());
 		if (candidates.size() != 1) return false;
 		return assign(candidates.getFirst(), service, 0);
 	}
 
 	boolean assign(LivingEntity specimen, FacilityService service, long previous) {
-		if (claim != null || recovering() || !specimen.isAlive() || !supported(service, specimen) || previous < 0
+		if (claim != null || recovering() || !specimen.isAlive() || previous < 0
 				|| version < 0 || unit.equals(Link.UNVERIFIED)) return false;
+		var species = SpecimenIntake.supported(service, specimen).orElse(null);
+		if (species == null) return false;
 		long last = Math.max(version, Math.max(previous, specimen.getPersistentData().getLongOr("containment:version", 0)));
 		if (last >= Long.MAX_VALUE - 1) return false;
 		if (!(level instanceof ServerLevel world) || facility == null || owner == null) return false;
 		var server = world.getServer();
 		var ledger = FacilityLedger.get(server);
 		var tag = specimen.getPersistentData();
-		var identity = tag.read("containment:specimen", UUIDUtil.CODEC).orElse(specimen.getUUID());
+		var identity = SpecimenIntake.specimenId(specimen);
+		if (identity == null) return false;
 		var next = new RoomOccupancy(link(), identity, specimen.getUUID(), last + 1, false);
 		if (breached != null && !breached.equals(specimen.getUUID())) return false;
 		if (!ledger.canAdmit(owner, facility, next, LegacyFacilities.read(server))) return false;
+		var breach = ledger.incidents(facility).escaped(specimen.getUUID());
+		if (breach != null && (!species.equals(breach.species()) || !identity.equals(breach.specimen()))) return false;
+		if (tag.getBooleanOr("containment:breached", false) && (breach == null
+				|| tag.read("containment:issuer", UUIDUtil.CODEC).filter(facility::equals).isEmpty())) return false;
 		if (!WildClaims.releaseForCapture(world, specimen, facility)) return false;
 		ledger.occupy(facility, next);
 		specimenId = identity;
-		if (tag.getBooleanOr("containment:breached", false)) {
-			var issuer = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-			if (issuer != null) FacilityLedger.get(world.getServer()).suppress(issuer, specimen.getUUID(), FacilitySettings.get(world.getServer()).incidents().birdResearch());
-		}
-		claim = new Claim(specimen.getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(specimen.getType()));
+		if (breach != null) ledger.suppress(facility, specimen.getUUID(), FacilitySettings.get(server).incidents().birdResearch());
+		claim = new Claim(specimen.getUUID(), species);
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		tag.store("containment:specimen", UUIDUtil.CODEC, specimenId);
@@ -273,13 +287,8 @@ final class StationNode extends BlockEntity {
 		return true;
 	}
 
-	private static boolean supported(FacilityService service, LivingEntity entity) {
-		var species = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-		return service.program(species).isPresent() || service.tool(species).isPresent();
-	}
-
 	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room) {
-		if (!(level instanceof ServerLevel world) || risk.counter() == 0 || claim == null || !claim.entity.equals(specimen.getUUID())) return false;
+		if (!(level instanceof ServerLevel world) || risk.counter() == 0 || claim == null || !claim.matches(specimen)) return false;
 		if (world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
 			suppressionUntil = world.getGameTime() + FacilitySettings.get(world.getServer()).suppressorCooldown();
 			setChanged();
@@ -312,7 +321,7 @@ final class StationNode extends BlockEntity {
 	}
 
 	void bless(ServerLevel world, LivingEntity subject, UUID worker) {
-		if (claim == null || !IncidentBook.DOCTOR.equals(claim.species) || !claim.entity.equals(subject.getUUID()) || version >= Long.MAX_VALUE - 1) return;
+		if (claim == null || !IncidentBook.DOCTOR.equals(claim.species) || !claim.matches(subject) || version >= Long.MAX_VALUE - 1) return;
 		var server = world.getServer();
 		var ledger = FacilityLedger.get(server);
 		var book = ledger.incidents(facility);
@@ -413,13 +422,14 @@ final class StationNode extends BlockEntity {
 			}
 		}
 		if (claim == null) return;
-		if (world.getEntity(claim.entity) instanceof LivingEntity living && !living.getPersistentData().contains("containment:issuer")) {
+		var living = claim.live(world);
+		if (living != null && !living.getPersistentData().contains("containment:issuer")) {
 			var tag = living.getPersistentData();
 			var identity = specimenId == null ? claim.entity : specimenId;
-			if (!claim.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(living.getType())) || tag.getBooleanOr("containment:breached", false)
+			if (tag.getBooleanOr("containment:breached", false)
 					|| tag.contains("containment:core") && tag.read("containment:core", Link.CODEC).filter(link()::equals).isEmpty()
 					|| tag.contains("containment:specimen") && tag.read("containment:specimen", UUIDUtil.CODEC).filter(identity::equals).isEmpty()
-					|| tag.contains(CoreRecovery.LEGACY_SPECIMEN) && tag.read(CoreRecovery.LEGACY_SPECIMEN, UUIDUtil.CODEC).filter(identity::equals).isEmpty()
+					|| !CoreRecovery.matchesLegacyMarker(tag, identity)
 					|| tag.contains("containment:version") && tag.getLongOr("containment:version", -1) != version) return;
 			tag.store("containment:core", Link.CODEC, link());
 			tag.store("containment:issuer", UUIDUtil.CODEC, facility);
@@ -431,8 +441,7 @@ final class StationNode extends BlockEntity {
 		Challenges.ordeal(world, this, ledger);
 		var programs = WorkPrograms.current(server);
 		var program = programs.get(claim.species);
-		if (program == null || program.risk().counter() == 0 || !(world.getEntity(claim.entity) instanceof LivingEntity subject)
-				|| !subject.isAlive()) return;
+		if (program == null || program.risk().counter() == 0 || living == null) return;
 		var job = programs.queue.status(owner, facility, unit);
 		if (job.isPresent() && !job.get().paused()) return;
 		long now = server.overworld().getGameTime();
@@ -447,9 +456,9 @@ final class StationNode extends BlockEntity {
 			var room = FacilityRoom.scan(world, this);
 			if (room == null || !claim.present(world, room)) return;
 			ledger.meltdown(facility, unit, FacilitySettings.get(server).incidents().meltdownPenalty());
-			if (decreaseCounter(subject, program.risk(), room)) {
+			if (decreaseCounter(living, program.risk(), room)) {
 				programs.queue.cancel(owner, facility, unit);
-				StationWork.breach(world, room.nearestDoor(subject.position()), subject, owner);
+				StationWork.breach(world, room.nearestDoor(living.position()), living, owner);
 			}
 		}
 	}

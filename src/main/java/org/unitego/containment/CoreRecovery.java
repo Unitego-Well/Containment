@@ -4,12 +4,12 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
 
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +49,10 @@ final class CoreRecovery {
 				&& !data.contains("containment:specimen") && !data.contains("containment:version");
 	}
 
+	static boolean matchesLegacyMarker(CompoundTag data, UUID specimen) {
+		return !data.contains(LEGACY_SPECIMEN) || data.read(LEGACY_SPECIMEN, UUIDUtil.CODEC).filter(specimen::equals).isPresent();
+	}
+
 	void queue(UUID facility, UUID owner, GlobalPos position, Intake.Egg egg) {
 		pending.put(egg.specimen(), new LegacyDeliveries.Pending(facility, owner, egg.species(), position, egg.version(), false));
 	}
@@ -75,11 +79,10 @@ final class CoreRecovery {
 		).apply(fields, Departure::new));
 
 		boolean matches(UUID facility, LivingEntity subject) {
-			if (room.vacant() || !room.entity().equals(subject.getUUID())
-					|| !species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(subject.getType()))) return false;
+			if (room.vacant() || !room.entity().equals(subject.getUUID()) || !SpecimenIdentity.matches(subject, species)) return false;
 			var data = subject.getPersistentData();
 			if (data.getBooleanOr("containment:breached", false)) return false;
-			if (data.contains(LEGACY_SPECIMEN) && data.read(LEGACY_SPECIMEN, UUIDUtil.CODEC).filter(room.specimen()::equals).isEmpty()) return false;
+			if (!matchesLegacyMarker(data, room.specimen())) return false;
 			if (!data.contains("containment:issuer")) return legacy(data, room.specimen());
 			return data.read("containment:issuer", UUIDUtil.CODEC).filter(facility::equals).isPresent()
 					&& data.read("containment:core", StationNode.Link.CODEC).filter(room.core()::equals).isPresent()

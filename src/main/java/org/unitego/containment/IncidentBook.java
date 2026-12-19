@@ -4,7 +4,6 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.core.UUIDUtil;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -16,6 +15,7 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
+import org.unitego.seedoflight.api.containment.SpecimenIdentity;
 import org.unitego.seedoflight.api.containment.WorkRisk.Channel;
 
 import java.util.Comparator;
@@ -160,10 +160,11 @@ final class IncidentBook {
 
 	boolean retired(LivingEntity entity, UUID facility) {
 		var record = recalls.get(entity.getUUID());
-		if (record == null || !record.species.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()))) return false;
+		if (record == null || !SpecimenIdentity.matches(entity, record.species)) return false;
 		var data = entity.getPersistentData();
 		if (!data.contains("containment:issuer")) return record.revision >= 0 && CoreRecovery.legacy(data, record.specimen);
 		return data.getBooleanOr("containment:breached", false)
+				&& CoreRecovery.matchesLegacyMarker(data, record.specimen)
 				&& data.read("containment:issuer", UUIDUtil.CODEC).filter(facility::equals).isPresent()
 				&& data.read("containment:specimen", UUIDUtil.CODEC).filter(record.specimen::equals).isPresent()
 				&& (record.revision == -1 || data.getLongOr("containment:version", -1) == record.revision);
@@ -199,7 +200,7 @@ final class IncidentBook {
 	static void damage(LivingDamageEvent.Post event) {
 		var subject = event.getEntity();
 		if (event.getHealthDamage() <= 0 || !(subject.level() instanceof ServerLevel level)
-				|| !subject.getPersistentData().getBooleanOr("containment:breached", false)) return;
+				|| !subject.getPersistentData().getBooleanOr("containment:breached", false) || !SpecimenIdentity.matches(subject, SWAN)) return;
 		var source = event.getSource();
 		if (!(source.getEntity() instanceof LivingEntity attacker) || source.getDirectEntity() != attacker || !attacker.isAlive()
 				|| attacker == subject || attacker.level() != level || source.is(DamageTypeTags.IS_PROJECTILE)

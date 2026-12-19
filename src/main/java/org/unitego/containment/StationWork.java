@@ -33,7 +33,7 @@ final class StationWork implements FacilityService.Site {
 	BlockPos scanPoint(int index) { return room.scanPoint(index); }
 
 	LivingEntity specimen(ServerLevel level) {
-		return level.getEntity(specimen.entity()) instanceof LivingEntity living ? living : null;
+		return specimen.live(level);
 	}
 
 	void settled(ServerLevel level, WorkQueue.Session session) {
