@@ -6,12 +6,15 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
 import org.unitego.seedoflight.api.containment.WorkProgram;
+import org.unitego.seedoflight.api.virtue.VirtueType;
+import org.unitego.seedoflight.api.virtue.Virtues;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,6 +25,7 @@ import java.util.Set;
 import java.util.UUID;
 
 final class FacilityLedger extends SavedData {
+	static final int TRAINING_LIMIT = 111;
 	private static final Codec<Set<Identifier>> IDS = Identifier.CODEC.listOf().xmap(Set::copyOf, List::copyOf);
 	private record Research(long points, Set<Identifier> stages, Set<Identifier> blueprints, int observations) {
 		static final Research EMPTY = new Research(0, Set.of(), Set.of(), 0);
@@ -361,6 +365,24 @@ final class FacilityLedger extends SavedData {
 		if (account == null || !recipe.enabled()) return false;
 		var research = account.research(recipe.species());
 		return recipe.stage().map(research.stages::contains).orElseGet(() -> research.blueprints.contains(key));
+	}
+
+	static int trainingCost(double points) {
+		return 1 + Math.max(0, (int) (points / 25));
+	}
+
+	boolean train(ServerPlayer player, UUID id, VirtueType type, double quotedPoints) {
+		var account = owned(player.getUUID(), id);
+		var attribute = player.getAttribute(type.attribute());
+		if (account == null || attribute == null || !player.isAlive() || player.isSpectator()) return false;
+		double points = attribute.getBaseValue();
+		if (points != quotedPoints || !Double.isFinite(points) || points >= TRAINING_LIMIT) return false;
+		int cost = trainingCost(points);
+		if (account.settled < cost) return false;
+		Virtues.setPoints(player, type, Math.min(TRAINING_LIMIT, points + 1));
+		account.settled -= cost;
+		setDirty();
+		return true;
 	}
 
 	boolean spend(UUID supervisor, UUID id, Identifier key, ResearchBlueprint recipe) {

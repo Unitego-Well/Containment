@@ -23,10 +23,13 @@ import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
 import org.unitego.seedoflight.api.containment.WorkProgram;
+import org.unitego.seedoflight.api.virtue.VirtueType;
+import org.unitego.seedoflight.api.virtue.Virtues;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -177,6 +180,7 @@ final class StationDialogs {
 					choices.add(new Choice(text("hire", FacilitySettings.get(actor.level().getServer()).hireEmeralds()),
 							(player, api, node, input) -> report(player, Employees.hire(player, station, node.facility()))));
 					intake(actor, core);
+					training(actor);
 				}
 				case ARCHIVE -> {
 					var stages = FacilityLedger.get(actor.level().getServer()).archives(actor.getUUID(), core.facility());
@@ -227,6 +231,19 @@ final class StationDialogs {
 					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, Items.EMERALD, rules.exchangeEmeralds()))));
 			choices.add(new Choice(text("trace"), (player, api, node, input) ->
 					report(player, SpecimenIntake.deliver(player, node.facility(), null, -1, FacilityBlocks.TRACE.get(), 1))));
+		}
+
+		private void training(ServerPlayer actor) {
+			for (var type : VirtueType.values()) {
+				if (actor.getAttribute(type.attribute()) == null) continue;
+				double points = Virtues.basePoints(actor, type);
+				if (!Double.isFinite(points) || points >= FacilityLedger.TRAINING_LIMIT) continue;
+				var name = Component.translatable("tooltip.lobecorp.equipment_requirements." + type.name().toLowerCase(Locale.ROOT));
+				var label = Component.translatable("screen.lobecorp.containment.train", name,
+						Math.round(points), FacilityLedger.trainingCost(points));
+				choices.add(new Choice(label, (player, api, node, input) -> report(player,
+						FacilityLedger.get(player.level().getServer()).train(player, node.facility(), type, points))));
+			}
 		}
 
 		private void console(Progress state) {

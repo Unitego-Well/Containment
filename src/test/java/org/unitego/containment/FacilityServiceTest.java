@@ -510,6 +510,39 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void consoleTrainingConsumesOnlySettledEnergyAndRejectsReplayAndStalePrices() {
+			var attribute = new AttributeInstance(CombatAttributes.FORTITUDE, ignored -> {});
+			attribute.setBaseValue(24);
+			when(player.getAttribute(CombatAttributes.FORTITUDE)).thenReturn(attribute);
+			choice(console, 0);
+			var ledger = FacilityLedger.get(server);
+			var facility = core.facility();
+			assertTrue(ledger.begin(worker, facility, 8));
+			assertTrue(ledger.convert(worker, facility, 8));
+			choice(console, 0);
+			click(choice(console, panel.actions().size() - 1));
+			assertEquals(24, attribute.getBaseValue());
+			assertTrue(ledger.settle(worker, facility));
+			choice(console, 0);
+			int training = panel.actions().size() - 1;
+			var stale = choice(console, training);
+			attribute.setBaseValue(25);
+			click(stale);
+			assertEquals(25, attribute.getBaseValue());
+			var accepted = choice(console, training);
+			click(accepted);
+			click(accepted);
+			assertEquals(26, attribute.getBaseValue());
+			assertEquals(6, service.progress(player, facility, COW).orElseThrow().settledEnergy());
+			attribute.setBaseValue(110.75);
+			click(choice(console, training));
+			assertEquals(111, attribute.getBaseValue());
+			assertEquals(1, service.progress(player, facility, COW).orElseThrow().settledEnergy());
+			choice(console, 0);
+			assertEquals(training, panel.actions().size());
+		}
+
+		@Test
 		void recruitmentRequiresEightEmeraldsAndNeverConsumesAnIncompleteFee() {
 			slots[1] = stack(Items.EMERALD, 3);
 			slots[3] = stack(Items.EMERALD, 4);
