@@ -3,6 +3,8 @@ package org.unitego.containment;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.AABB;
+import org.unitego.seedoflight.api.combat.Remains;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.damagesource.DamageContainer;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -35,6 +37,33 @@ class SweeperTest {
 	private float damage(float amount) {
 		var container = new DamageContainer(source, amount);
 		return NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(mob, container)).getNewDamage();
+	}
+
+	@Test void cleanupUsesBoxEdgesAndKeepsChallengeMembersOut() {
+		var worker = new AABB(0, 0, 0, 1, 2, 1);
+		assertTrue(SweeperCleanup.near(worker, new AABB(1.5, 0, 0, 3, 1, 1)));
+		assertFalse(SweeperCleanup.near(worker, new AABB(1.4, 0, 1.4, 3, 1, 3)));
+		var corpse = mock(Remains.class);
+		when(corpse.isAlive()).thenReturn(true);
+		when(corpse.getHealth()).thenReturn(7F);
+		assertTrue(SweeperCleanup.process(level, mob, corpse));
+		verify(corpse).setHealth(2F);
+		verify(mob).heal(5F);
+		when(mob.challenge()).thenReturn(UUID.randomUUID());
+		assertFalse(SweeperCleanup.process(level, mob, corpse));
+		verify(mob, times(1)).heal(anyFloat());
+	}
+
+	@Test void insufficientBiomassNeverConsumesAnotherSweepersRemains() {
+		var corpse = mock(Remains.class);
+		when(corpse.isAlive()).thenReturn(true);
+		when(corpse.represents(Sweeper.TYPE.get())).thenReturn(true);
+		when(corpse.getMaxHealth()).thenReturn(25F);
+		mob.setBiomass(2);
+		assertFalse(SweeperCleanup.process(level, mob, corpse));
+		verify(corpse, never()).setHealth(anyFloat());
+		verify(corpse, never()).discard();
+		assertEquals(2F, mob.biomass());
 	}
 
 	@Test void biomassAbsorbsOnceAndRegenWaitsFortyTicks() {

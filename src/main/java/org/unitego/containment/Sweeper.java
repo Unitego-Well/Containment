@@ -45,6 +45,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
+		SweeperCleanup.init(bus);
 		bus.addListener((EntityAttributeCreationEvent event) -> event.put(TYPE.get(), Mob.createMobAttributes()
 				.add(Attributes.MAX_HEALTH, 25).add(Attributes.ARMOR, 8).add(Attributes.ARMOR_TOUGHNESS, 2)
 				.add(Attributes.ATTACK_DAMAGE, 6).add(Attributes.MOVEMENT_SPEED, 0.23).add(Attributes.ATTACK_KNOCKBACK, 1)
@@ -63,6 +64,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 
 	@Override protected void registerGoals() {
 		goalSelector.addGoal(1, new MeleeAttackGoal(this, 1.2, true));
+		goalSelector.addGoal(2, new SweeperCleanup(this));
 		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true));
 	}
 
