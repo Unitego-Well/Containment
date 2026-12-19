@@ -26,6 +26,7 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -435,6 +436,7 @@ class FacilityServiceTest {
 			when(specimen.getPersistentData()).thenReturn(new CompoundTag());
 			when(specimen.position()).thenReturn(Vec3.atCenterOf(INSIDE));
 			when(player.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+			when(player.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
 			when(player.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
 			reserve();
 			move(INSIDE);
