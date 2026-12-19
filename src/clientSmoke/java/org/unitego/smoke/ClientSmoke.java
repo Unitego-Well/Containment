@@ -49,6 +49,8 @@ import org.unitego.seedoflight.api.client.horde.RegionBox;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.horde.HordeWave;
 import org.unitego.seedoflight.api.transform.LcTransform;
+import org.unitego.seedoflight.api.virtue.VirtueType;
+import org.unitego.seedoflight.api.virtue.Virtues;
 import org.unitego.seedoflight.api.virtual.VirtualSpace;
 import org.unitego.seedoflight.api.volume.CutEvent;
 import org.unitego.seedoflight.api.volume.SdfPlacement;
@@ -243,6 +245,7 @@ public final class ClientSmoke {
 					var id = game.player.getUUID();
 					entities = server.submit(() -> {
 						var player = Objects.requireNonNull(server.getPlayerList().getPlayer(id));
+						for (var virtue : VirtueType.values()) Virtues.setPoints(player, virtue, 85);
 						player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(BuiltInRegistries.ITEM.getOptional(EQUIPMENT).orElseThrow()));
 						if (ModList.get().isLoaded("ego_curios")) CurioProbe.equip(player);
 						var start = player.blockPosition().south(4);
