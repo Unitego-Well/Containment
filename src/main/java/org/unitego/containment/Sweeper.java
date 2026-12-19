@@ -7,7 +7,10 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
@@ -23,6 +26,7 @@ import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -37,6 +41,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	private UUID event;
 	private boolean passed;
 	private float biomass;
+	private long lastCombat;
 
 	static void init(IEventBus bus) {
 		TYPES.register(bus);
@@ -105,11 +110,64 @@ final class Sweeper extends PathfinderMob implements Enemy {
 		if (getNavigation().isDone() && Challenges.available(level, destination)) {
 			getNavigation().moveTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5, 1.1);
 		}
-		if (biomass > 0 && tickCount % 20 == 0 && getHealth() < getMaxHealth()) {
-			float gain = Math.min(biomass, Math.min(getMaxHealth() - getHealth(), getMaxHealth() * 0.05F));
-			heal(gain);
-			biomass -= gain;
+	}
+
+	float biomass() {
+		return Math.min(biomass, getMaxHealth());
+	}
+
+	void setBiomass(float amount) {
+		biomass = Float.isFinite(amount) ? Math.clamp(amount, 0, getMaxHealth()) : 0;
+	}
+
+	@Override public void heal(float amount) {
+		float before = getHealth();
+		super.heal(amount);
+		if (amount > 0 && !isDeadOrDying() && !level().isClientSide()) {
+			float excess = amount - Math.max(0, getHealth() - before);
+			if (excess > 0) setBiomass(biomass() + excess / 5);
 		}
+	}
+
+	@Override public boolean doHurtTarget(ServerLevel level, Entity target) {
+		if (!(target instanceof LivingEntity living)) return super.doHurtTarget(level, target);
+		float before = living.getHealth();
+		if (!super.doHurtTarget(level, target)) return false;
+		lastCombat = level.getGameTime();
+		float lost = before - living.getHealth();
+		if (lost > 0) heal(lost);
+		return true;
+	}
+
+	static void absorb(LivingDamageEvent.Pre damage) {
+		if (!(damage.getEntity() instanceof Sweeper mob) || !(mob.level() instanceof ServerLevel level)) return;
+		mob.lastCombat = level.getGameTime();
+		float amount = damage.getNewDamage();
+		if (!(amount > 0)) return;
+		float absorbed = Math.min(amount, mob.biomass());
+		mob.setBiomass(mob.biomass() - absorbed);
+		damage.setNewDamage(amount - absorbed);
+		if (mob.challenge() == null && damage.getSource().getEntity() instanceof LivingEntity attacker
+				&& mob.canAttack(attacker) && !mob.isAlliedTo(attacker) && !(attacker instanceof Sweeper)) {
+			mob.setTarget(attacker);
+		}
+	}
+
+	void recover(long now) {
+		if (now - lastCombat < 40 || biomass() <= 0 || getHealth() >= getMaxHealth()) return;
+		float gain = Math.min(biomass(), Math.min(getMaxHealth() - getHealth(), getMaxHealth() * 0.05F / 20));
+		setHealth(getHealth() + gain);
+		setBiomass(biomass() - gain);
+	}
+
+	@Override protected void customServerAiStep(ServerLevel level) {
+		recover(level.getGameTime());
+		super.customServerAiStep(level);
+	}
+
+	@Override public void die(DamageSource source) {
+		biomass = 0;
+		super.die(source);
 	}
 
 	static void drops(LivingDropsEvent event) {
@@ -123,7 +181,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	@Override protected void addAdditionalSaveData(ValueOutput output) {
 		super.addAdditionalSaveData(output);
 		output.putInt("Variant", variant());
-		output.putFloat("Biomass", biomass);
+		output.putFloat("Biomass", biomass());
 		output.storeNullable("Challenge", UUIDUtil.CODEC, event);
 		output.putBoolean("PassedWaypoint", passed);
 	}
@@ -131,7 +189,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	@Override protected void readAdditionalSaveData(ValueInput input) {
 		super.readAdditionalSaveData(input);
 		getEntityData().set(VARIANT, Math.clamp(input.getIntOr("Variant", 0), 0, 3));
-		biomass = Math.clamp(input.getFloatOr("Biomass", 0), 0, getMaxHealth());
+		setBiomass(input.getFloatOr("Biomass", 0));
 		event = input.read("Challenge", UUIDUtil.CODEC).orElse(null);
 		passed = input.getBooleanOr("PassedWaypoint", false);
 	}

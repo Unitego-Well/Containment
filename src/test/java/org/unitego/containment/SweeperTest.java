@@ -1,0 +1,65 @@
+package org.unitego.containment;
+
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.damagesource.DamageContainer;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class SweeperTest {
+	private final Sweeper mob = mock(Sweeper.class);
+	private final ServerLevel level = mock(ServerLevel.class);
+	private final DamageSource source = mock(DamageSource.class);
+	private final LivingEntity attacker = mock(LivingEntity.class);
+
+	@BeforeEach void setup() {
+		when(mob.level()).thenReturn(level);
+		when(level.getGameTime()).thenReturn(100L);
+		when(mob.getMaxHealth()).thenReturn(25F);
+		when(mob.getHealth()).thenReturn(10F);
+		when(mob.canAttack(attacker)).thenReturn(true);
+		when(source.getEntity()).thenReturn(attacker);
+		when(mob.biomass()).thenCallRealMethod();
+		doCallRealMethod().when(mob).setBiomass(anyFloat());
+		doCallRealMethod().when(mob).recover(anyLong());
+	}
+
+	private float damage(float amount) {
+		var container = new DamageContainer(source, amount);
+		return NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(mob, container)).getNewDamage();
+	}
+
+	@Test void biomassAbsorbsOnceAndRegenWaitsFortyTicks() {
+		mob.setBiomass(50);
+		assertEquals(25, mob.biomass());
+		assertEquals(0, damage(5));
+		verify(mob).setTarget(attacker);
+		mob.recover(139);
+		verify(mob, never()).setHealth(anyFloat());
+		mob.recover(140);
+		verify(mob).setHealth(10.0625F);
+		assertEquals(19.9375F, mob.biomass());
+		assertEquals(0.0625F, damage(20));
+		assertEquals(0, mob.biomass());
+	}
+
+	@Test void challengeMembersKeepTheirRouteAndInvalidBalancesAreCleared() {
+		when(mob.challenge()).thenReturn(UUID.randomUUID());
+		mob.setBiomass(Float.NaN);
+		assertEquals(8, damage(8));
+		verify(mob, never()).setTarget(any());
+		mob.setBiomass(1);
+		when(mob.getHealth()).thenReturn(24.99F);
+		mob.recover(200);
+		verify(mob).setHealth(25F);
+		assertEquals(0.99F, mob.biomass(), 0.00001F);
+	}
+}
