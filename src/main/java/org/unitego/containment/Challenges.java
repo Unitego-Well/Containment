@@ -43,7 +43,7 @@ final class Challenges extends SavedData {
 
 		private boolean restorable() {
 			if (owner.equals(NIL) || facility.equals(NIL) || shift < 0 || !rules.enabled()) return false;
-			if (spawned < 1 || spawned > rules.quota() * rules.multiplier()) return false;
+			if (spawned < 1 || remaining() < 0) return false;
 			if (expires < rules.duration() || next < rules.reinforceTicks()) return false;
 			long lastWave = next - rules.reinforceTicks();
 			return lastWave >= startedAt() && lastWave < expires && route.valid();
@@ -57,7 +57,8 @@ final class Challenges extends SavedData {
 			return mode == Mode.ORDEAL ? shift == revision && ledger.active(owner, facility) : shift <= revision;
 		}
 
-		int remaining() { return Math.max(0, rules.quota() * rules.multiplier() - spawned); }
+		// 仅校验独立版旧档的累计批次。新挑战只记录首名成员成功入场，增援由目标分配独立计时。
+		int remaining() { return rules.quota() * rules.multiplier() - spawned; }
 
 		HordeWave wave(UUID id) {
 			return new HordeWave(id, route.start().dimension().identifier(), route.start().pos(), route.via(), route.end(),
@@ -69,12 +70,14 @@ final class Challenges extends SavedData {
 	static final SavedDataType<Challenges> TYPE = new SavedDataType<>(Identifier.parse("containment:challenges"),
 			() -> new Challenges(Map.of()), CODEC);
 	private final Map<UUID, Run> runs;
+	final ChallengeTargets targets = new ChallengeTargets(this);
 
 	Challenges(Map<UUID, Run> runs) { this.runs = new HashMap<>(runs); }
 
 	private static Challenges load(CompoundTag saved) {
 		var runs = new HashMap<UUID, Run>();
 		for (var key : saved.keySet()) {
+			if (key.equals("targets")) continue;
 			try {
 				var id = UUID.fromString(key);
 				if (id.equals(NIL) || !id.toString().equals(key)) continue;
@@ -84,12 +87,15 @@ final class Challenges extends SavedData {
 				// UUID 和模式解析都可能直接抛异常，逐条隔离，保留其余设施的挑战。
 			}
 		}
-		return new Challenges(runs);
+		var state = new Challenges(runs);
+		state.targets.load(saved);
+		return state;
 	}
 
 	private CompoundTag save() {
 		var saved = new CompoundTag();
 		runs.forEach((id, run) -> saved.store(id.toString(), Run.CODEC, run));
+		targets.save(saved);
 		return saved;
 	}
 
@@ -157,11 +163,12 @@ final class Challenges extends SavedData {
 		for (var direction : Direction.Plane.HORIZONTAL) {
 			var route = ChallengeRoute.create(level.dimension(), station, direction, mode);
 			if (!route.available(pos -> available(level, pos))) continue;
-			var run = new Run(owner, facility, ledger.shiftRevision(facility), mode, route, rules, now + rules.duration(), now, 0);
+			var run = new Run(owner, facility, ledger.shiftRevision(facility), mode, route, rules,
+					now + rules.duration(), now + rules.reinforceTicks(), 0);
 			runs.put(id, run);
 			boolean accepted = false;
 			try {
-				var first = Sweeper.spawn(level, id, run, 0);
+				var first = targets.first(level, id, run);
 				if (first == null) continue;
 				if (ordeal && !ledger.markOrdeal(owner, facility, run.shift, rules.meltdownThreshold())
 						|| payment >= 0 && !player.getInventory().getItem(payment).is(FacilityBlocks.TRACE.get())) {
@@ -172,8 +179,9 @@ final class Challenges extends SavedData {
 					player.getInventory().removeItem(payment, 1);
 					player.getInventory().setChanged();
 				}
+				runs.put(id, new Run(owner, facility, run.shift, mode, route, rules, run.expires, run.next, 1));
 				accepted = true;
-				reinforce(level, id, run, now, 1);
+				setDirty();
 				var supervisor = server.getPlayerList().getPlayer(owner);
 				if (supervisor != null) supervisor.sendSystemMessage(StationDialogs.text("challenge_started", run.mode.id.toString(), rules.duration() / 20));
 				return true;
@@ -188,33 +196,16 @@ final class Challenges extends SavedData {
 		return level.isLoaded(pos) && level.getWorldBorder().isWithinBounds(pos) && !level.isOutsideBuildHeight(pos);
 	}
 
-	private void reinforce(ServerLevel level, UUID id, Run run, long now, int count) {
-		int wave = Math.min(run.rules.quota(), run.remaining());
-		for (int index = count; index < wave; index++) {
-			if (Sweeper.spawn(level, id, run, index) != null) count++;
-		}
-		runs.put(id, new Run(run.owner, run.facility, run.shift, run.mode, run.route, run.rules, run.expires,
-				now + run.rules.reinforceTicks(), run.spawned + count));
-		setDirty();
-	}
-
 	static void tick(ServerTickEvent.Post event) {
 		var server = event.getServer();
-		if (server.getTickCount() % 20 != 0) return;
 		var state = server.overworld().getDataStorage().get(TYPE);
 		if (state == null || state.runs.isEmpty()) return;
 		var ledger = FacilityLedger.get(server);
 		long now = server.overworld().getGameTime();
-		for (var id : List.copyOf(state.runs.keySet())) {
-			var run = state.run(id);
-			if (!run.active(ledger, now)) {
-				state.runs.remove(id);
-				state.setDirty();
-			} else if (run.remaining() > 0 && now >= run.next) {
-				var level = server.getLevel(run.route.start().dimension());
-				if (level != null && run.route.available(pos -> available(level, pos))) state.reinforce(level, id, run, now, 0);
-			}
-		}
+		boolean ended = state.runs.values().removeIf(run -> !run.active(ledger, now));
+		if (ended) state.setDirty();
+		state.targets.tick(server, state.runs);
+		if (!ended && server.getTickCount() % 20 != 0) return;
 		var scenes = state.runs.entrySet().stream().map(entry -> entry.getValue().wave(entry.getKey())).toList();
 		for (var player : server.getPlayerList().getPlayers()) ChallengeWaves.publish(player, scenes);
 	}

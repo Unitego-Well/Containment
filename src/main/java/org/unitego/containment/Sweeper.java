@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.UUIDUtil;
@@ -38,6 +39,7 @@ import org.unitego.seedoflight.api.combat.CombatRelations;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
+import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.control.Stun;
 
 import java.util.List;
@@ -50,7 +52,8 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	private static final EntityDataAccessor<Integer> VARIANT = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
 	private static final EntityDataAccessor<Integer> ATTACK_STAGE = SynchedEntityData.defineId(Sweeper.class, EntityDataSerializers.INT);
 	private UUID event;
-	private boolean passed;
+	private UUID challengeTarget;
+	private boolean affiliated;
 	private float biomass;
 	private long lastCombat;
 	private SweeperLeap leap;
@@ -77,6 +80,7 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	int attackStage() { return getEntityData().get(ATTACK_STAGE); }
 	void setAttackStage(int stage) { getEntityData().set(ATTACK_STAGE, stage); }
 	UUID challenge() { return event; }
+	UUID challengeTarget() { return challengeTarget; }
 	@Override public boolean acceptsConductorControl() { return challenge() == null; }
 	@Override public List<Offer> commandSkills() { return SweeperCleanup.offers(this); }
 	@Override public boolean commandSkill(Identifier id, Mob target) {
@@ -86,7 +90,8 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	static boolean hostile(Sweeper owner, LivingEntity candidate) {
 		if (candidate instanceof Sweeper || candidate instanceof Remains || !owner.canAttack(candidate)
 				|| owner.isAlliedTo(candidate)) return false;
-		if (owner.challenge() != null && candidate != owner.getTarget()) return false;
+		if (owner.challenge() != null && (candidate != owner.getTarget()
+				|| !candidate.getUUID().equals(owner.challengeTarget()))) return false;
 		return !CombatRelations.get(owner.level().getServer()).allied(owner.getUUID(), candidate.getUUID());
 	}
 
@@ -97,11 +102,10 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 		goalSelector.addGoal(1, attack);
 		goalSelector.addGoal(2, new SweeperCleanup(this));
 		targetSelector.addGoal(1, new NearestAttackableTargetGoal<>(this, Player.class, true,
-				(target, level) -> !ConductorOrders.assigned(this)));
+				(target, level) -> event == null && !ConductorOrders.assigned(this)));
 	}
 
-	static Sweeper spawn(ServerLevel level, UUID event, Challenges.Run run, int slot) {
-		var start = run.route().start().pos();
+	static Sweeper spawn(ServerLevel level, UUID event, Challenges.Run run, LivingEntity target, int slot) {
 		var mob = TYPE.get().create(level, EntitySpawnReason.COMMAND);
 		if (mob == null) return null;
 		mob.event = event;
@@ -111,16 +115,44 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 			case MIRROR -> 2 + level.getRandom().nextInt(2);
 			default -> level.getRandom().nextInt(4);
 		});
+		if (!mob.placeForTarget(level, run, target, slot) || !mob.bindTarget(target, run.mode())) return null;
+		mob.lookAt(EntityAnchorArgument.Anchor.EYES, target.getEyePosition());
+		return level.addFreshEntity(mob) ? mob : null;
+	}
+
+	private boolean placeForTarget(ServerLevel level, Challenges.Run run, LivingEntity target, int slot) {
+		var direction = run.route().directionAt(target.position());
+		var side = new Vec3(-direction.z, 0, direction.x);
+		double clearance = (target.getBbWidth() + getBbWidth()) * 0.5;
+		for (int distance = 16; distance >= 4; distance -= 4) {
+			var behind = target.position().subtract(direction.scale(distance + clearance));
+			for (int step = 0; step < 4; step++) {
+				int offset = switch ((step + slot) % 4) {
+					case 1 -> -2;
+					case 2 -> 2;
+					case 3 -> -4;
+					default -> 0;
+				};
+				if (placeAt(level, BlockPos.containing(behind.add(side.scale(offset))))) return true;
+			}
+		}
+		// 狭窄设施只有原入口可能落脚，保留首人成功入场后才扣款的原路径。
+		var start = run.route().start().pos();
 		int radius = Math.min(4, run.rules().width() / 2);
 		int diameter = 2 * radius + 1;
 		for (int attempt = 0; attempt < diameter * diameter; attempt++) {
 			int cell = (radius * diameter + radius + attempt + slot) % (diameter * diameter);
-			var pos = start.offset(cell % diameter - radius, 0, cell / diameter - radius);
-			if (!Challenges.available(level, pos) || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)) continue;
-			mob.setPos(Vec3.atBottomCenterOf(pos));
-			if (level.noCollision(mob) && level.isUnobstructed(mob)) return level.addFreshEntity(mob) ? mob : null;
+			if (placeAt(level, start.offset(cell % diameter - radius, 0, cell / diameter - radius))) return true;
 		}
-		return null;
+		return false;
+	}
+
+	private boolean placeAt(ServerLevel level, BlockPos pos) {
+		if (!Challenges.available(level, pos) || !level.getBlockState(pos.below()).isFaceSturdy(level, pos.below(), Direction.UP)) {
+			return false;
+		}
+		setPos(Vec3.atBottomCenterOf(pos));
+		return level.noCollision(this) && level.isUnobstructed(this);
 	}
 
 	@Override public void interruptForStun() {
@@ -145,7 +177,17 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	}
 
 	@Override public void onRemovedFromLevel() {
-		if (level() instanceof ServerLevel) resetOrder();
+		if (level() instanceof ServerLevel level) {
+			resetOrder();
+			if (affiliated) {
+				CombatRelations.get(level.getServer()).remove(getUUID());
+				affiliated = false;
+			}
+			var reason = getRemovalReason();
+			if (event != null && reason != null && (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)) {
+				Challenges.get(level.getServer()).targets.release(this, false);
+			}
+		}
 		super.onRemovedFromLevel();
 	}
 
@@ -155,27 +197,53 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 
 	@Override public void tick() {
 		if (level() instanceof ServerLevel && (isNoAi() || !isAlive() || ResourceBreaks.preventsCombat(this))) interruptForStun();
-		if (event != null && level() instanceof ServerLevel level && (tickCount == 0 || tickCount % 10 == 0)) {
+		if (event != null && isAlive() && level() instanceof ServerLevel level) {
 			var server = level.getServer();
-			var run = Challenges.get(server).run(event);
+			var state = Challenges.get(server);
+			var run = state.run(event);
 			if (run == null || run.route().start().dimension() != level.dimension()
-					|| !run.active(FacilityLedger.get(server), server.overworld().getGameTime())) {
+					|| !run.active(FacilityLedger.get(server), server.overworld().getGameTime())
+					|| !state.targets.restore(level, run, this)) {
 				discard();
 				return;
 			}
-			if (getTarget() == null && !isNoAi() && isAlive() && !leap.flying()) follow(level, run.route());
 		}
 		super.tick();
 		if (attack != null && level() instanceof ServerLevel level) attack.schedule(level);
 	}
 
-	private void follow(ServerLevel level, ChallengeRoute route) {
-		if (route.via().closerToCenterThan(position(), 2)) passed = true;
-		BlockPos destination = passed ? route.end() : route.via();
-		if (passed && destination.closerToCenterThan(position(), 2)) { discard(); return; }
-		if (getNavigation().isDone() && Challenges.available(level, destination)) {
-			getNavigation().moveTo(destination.getX() + 0.5, destination.getY(), destination.getZ() + 0.5, 1.1);
+	boolean bindTarget(LivingEntity target, Mode mode) {
+		if (ConductorOrders.assigned(this) || !SweeperAttack.eligible(this, target)
+				|| !canAttack(target) || isAlliedTo(target)) return false;
+		var relations = CombatRelations.get(level().getServer());
+		if (!affiliated && isAddedToLevel()) {
+			String faction = switch (mode) {
+				case MEMORY -> "archive_memory";
+				case TRACE -> "archive_trace";
+				case MIRROR -> "archive_mirror";
+				case ORDEAL -> "horde_indigo";
+			};
+			relations.putFaction(faction, relations.enemiesOf(faction));
+			relations.assign(getUUID(), faction, event.toString());
+			affiliated = true;
 		}
+		if (relations.allied(getUUID(), target.getUUID())) return false;
+		if (getTarget() != target) setTarget(target);
+		if (getTarget() != target) return false;
+		challengeTarget = target.getUUID();
+		return true;
+	}
+
+	void engage(Entity other) {
+		if (challengeTarget != null && other != null && challengeTarget.equals(other.getUUID())
+				&& level() instanceof ServerLevel level) Challenges.get(level.getServer()).targets.engage(this);
+	}
+
+	@Override public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+		float before = getHealth();
+		boolean accepted = super.hurtServer(level, source, amount);
+		if (accepted && getHealth() < before) engage(source.getEntity());
+		return accepted;
 	}
 
 	float biomass() {
@@ -201,7 +269,10 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 		if (!super.doHurtTarget(level, target)) return false;
 		lastCombat = level.getGameTime();
 		float lost = before - living.getHealth();
-		if (lost > 0) heal(lost);
+		if (lost > 0) {
+			engage(living);
+			heal(lost);
+		}
 		return true;
 	}
 
@@ -234,6 +305,9 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 	@Override public void die(DamageSource source) {
 		biomass = 0;
 		super.die(source);
+		if (event != null && isDeadOrDying() && level() instanceof ServerLevel level) {
+			Challenges.get(level.getServer()).targets.release(this, true);
+		}
 	}
 
 	static void drops(LivingDropsEvent event) {
@@ -249,7 +323,7 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 		output.putInt("Variant", variant());
 		output.putFloat("Biomass", biomass());
 		output.storeNullable("Challenge", UUIDUtil.CODEC, event);
-		output.putBoolean("PassedWaypoint", passed);
+		output.storeNullable("ChallengeTarget", UUIDUtil.CODEC, challengeTarget);
 	}
 
 	@Override protected void readAdditionalSaveData(ValueInput input) {
@@ -257,6 +331,6 @@ public final class Sweeper extends PathfinderMob implements Enemy, Stun.Interrup
 		getEntityData().set(VARIANT, Math.clamp(input.getIntOr("Variant", 0), 0, 3));
 		setBiomass(input.getFloatOr("Biomass", 0));
 		event = input.read("Challenge", UUIDUtil.CODEC).orElse(null);
-		passed = input.getBooleanOr("PassedWaypoint", false);
+		challengeTarget = event == null ? null : input.read("ChallengeTarget", UUIDUtil.CODEC).orElse(null);
 	}
 }

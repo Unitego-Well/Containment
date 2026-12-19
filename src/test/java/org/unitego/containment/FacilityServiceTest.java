@@ -800,7 +800,7 @@ class FacilityServiceTest {
 			var started = new AtomicReference<UUID>();
 			var participant = mock(Sweeper.class);
 			try (var config = new ServerConfigScope(); var spawns = mockStatic(Sweeper.class)) {
-				spawns.when(() -> Sweeper.spawn(eq(level), any(UUID.class), any(Challenges.Run.class), eq(0))).thenAnswer(call -> {
+				spawns.when(() -> Sweeper.spawn(eq(level), any(UUID.class), any(Challenges.Run.class), any(LivingEntity.class), eq(0))).thenAnswer(call -> {
 					started.set(call.getArgument(1));
 					return participant;
 				});

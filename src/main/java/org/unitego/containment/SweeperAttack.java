@@ -58,14 +58,18 @@ final class SweeperAttack extends MeleeAttackGoal {
 		return owner.isAlive() && !owner.isRemoved() && !owner.isNoAi() && !ResourceBreaks.preventsCombat(owner);
 	}
 
-	private boolean valid(LivingEntity candidate) {
+	static boolean eligible(Sweeper owner, LivingEntity candidate) {
 		if (candidate == null || candidate.level() != owner.level() || !candidate.isAlive() || candidate.isRemoved()
 				|| !candidate.isAttackable() || !candidate.attackable() || candidate.isSpectator()
 				|| candidate instanceof Player player && player.isCreative()
 				|| candidate instanceof CombatParticipant ally && ally.isNaturalCombatAlly(owner)) return false;
 		if (candidate instanceof OwnableEntity pet && pet.getRootOwner() instanceof LivingEntity master
 				&& (master == owner || owner.isAlliedTo(master.getTeam()))) return false;
-		return Sweeper.hostile(owner, candidate);
+		return true;
+	}
+
+	private boolean valid(LivingEntity candidate) {
+		return eligible(owner, candidate) && Sweeper.hostile(owner, candidate);
 	}
 
 	@Override public boolean canUse() {
@@ -88,6 +92,7 @@ final class SweeperAttack extends MeleeAttackGoal {
 		if (target != null) finish(now);
 		target = candidate;
 		owner.setAttackStage(stage + 1);
+		owner.engage(candidate);
 	}
 
 	private boolean aim(LivingEntity candidate) {

@@ -9,6 +9,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
+import org.unitego.seedoflight.api.horde.HordeSamplingUtil;
 
 import java.util.function.Predicate;
 
@@ -33,6 +34,15 @@ record ChallengeRoute(GlobalPos start, BlockPos via, BlockPos end) {
 
 	boolean valid() {
 		return !start.pos().equals(via) && withinRange(start.pos(), via) && withinRange(via, end);
+	}
+
+	Vec3 directionAt(Vec3 point) {
+		var origin = Vec3.atCenterOf(start.pos());
+		var bend = Vec3.atCenterOf(via);
+		var finish = Vec3.atCenterOf(end);
+		if (!via.equals(end) && HordeSamplingUtil.segmentDistanceSqr(point, bend, finish)
+				< HordeSamplingUtil.segmentDistanceSqr(point, origin, bend)) return finish.subtract(bend).normalize();
+		return bend.subtract(origin).normalize();
 	}
 
 	private static boolean withinRange(BlockPos from, BlockPos to) {

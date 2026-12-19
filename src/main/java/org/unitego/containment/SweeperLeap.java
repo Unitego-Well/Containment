@@ -74,6 +74,7 @@ final class SweeperLeap extends Goal {
 
 	@Override public void start() {
 		owner.getNavigation().stop();
+		owner.engage(target);
 		windup = 5;
 		airborne = 0;
 		recovery = 0;

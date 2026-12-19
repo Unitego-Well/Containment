@@ -276,10 +276,14 @@ class SweeperAttackTest {
 		var bystander = victim(0, 0, 1);
 		candidates.addAll(List.of(primary, bystander));
 		when(owner.challenge()).thenReturn(UUID.randomUUID());
+		doReturn(primary.getUUID()).when(owner).challengeTarget();
 		when(owner.doHurtTarget(level, primary)).thenReturn(true);
 		ticks(6);
+		verify(owner).engage(primary);
 		verify(owner).doHurtTarget(level, primary);
 		verify(owner, never()).doHurtTarget(level, bystander);
+		when(owner.getTarget()).thenReturn(bystander);
+		assertFalse(Sweeper.hostile(owner, bystander));
 		when(owner.getTarget()).thenReturn(null);
 		ticks(22);
 		when(owner.getTarget()).thenReturn(primary);

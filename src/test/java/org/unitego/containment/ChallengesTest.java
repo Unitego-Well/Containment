@@ -94,7 +94,7 @@ class ChallengesTest {
 		assertTrue(restored.run(id).active(ledger, 1000));
 	}
 
-	@Test void tickRejectsUnverifiedAccountsAndResumesOnlyTheLastUnspentSlotAfterRestart() {
+	@Test void tickRejectsUnverifiedAccountsAndDoesNotResumeTimedWavesWithoutTargets() {
 		var server = mock(MinecraftServer.class);
 		var level = mock(ServerLevel.class);
 		var storage = mock(SavedDataStorage.class);
@@ -120,9 +120,7 @@ class ChallengesTest {
 		var state = Challenges.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
 		doReturn(state).when(storage).get(any());
 		var event = new ServerTickEvent.Post(() -> true, server);
-		var mob = mock(Sweeper.class);
 		try (var spawns = mockStatic(Sweeper.class)) {
-			spawns.when(() -> Sweeper.spawn(level, id, trace, 0)).thenReturn(mob);
 			when(level.getGameTime()).thenReturn(1000L);
 			Challenges.tick(event);
 			assertNull(state.run(wrongOwner));
@@ -133,8 +131,7 @@ class ChallengesTest {
 			when(level.isLoaded(any(BlockPos.class))).thenReturn(true);
 			when(level.getGameTime()).thenReturn(1020L);
 			Challenges.tick(event);
-			assertEquals(20, state.run(id).spawned());
-			assertEquals(1120, state.run(id).next());
+			assertEquals(trace, state.run(id));
 			var snapshot = Challenges.CODEC.encodeStart(NbtOps.INSTANCE, state).getOrThrow();
 			var restarted = Challenges.CODEC.parse(NbtOps.INSTANCE, snapshot).getOrThrow();
 			doReturn(restarted).when(storage).get(any());
@@ -146,8 +143,7 @@ class ChallengesTest {
 			Challenges.tick(event);
 			assertNull(restarted.run(id));
 			assertTrue(restarted.isDirty());
-			spawns.verify(() -> Sweeper.spawn(level, id, trace, 0));
-			spawns.verifyNoMoreInteractions();
+			spawns.verifyNoInteractions();
 		}
 	}
 }
