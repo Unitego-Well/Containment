@@ -19,7 +19,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
@@ -385,7 +384,8 @@ public final class ClientSmoke {
 				if (applied == null) {
 					var server = Objects.requireNonNull(game.getSingleplayerServer());
 					int queen = entities.join()[1];
-					applied = server.submit(() -> server.overworld().getEntity(queen) instanceof Mob mob && mob.hasEffect(MobEffects.RESISTANCE));
+					applied = server.submit(() -> server.overworld().getEntity(queen) instanceof Mob mob
+							&& mob.hasEffect(BuiltInRegistries.MOB_EFFECT.get(Identifier.parse("lobecorp:queen_damage_reduction")).orElseThrow()));
 				}
 				if (!applied.isDone()) return;
 				if (!applied.join()) throw new IllegalStateException("Server did not apply guard");

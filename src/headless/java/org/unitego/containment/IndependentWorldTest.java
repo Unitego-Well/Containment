@@ -23,7 +23,6 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -564,7 +563,9 @@ class IndependentWorldTest {
 		assertFalse(caster.commandSkill(helix, queen));
 		assertTrue(caster.commandSkill(guard, queen));
 		server.tick(21);
-		assertTrue(queen.hasEffect(MobEffects.RESISTANCE));
+		var reduction = BuiltInRegistries.MOB_EFFECT.get(Identifier.parse("lobecorp:queen_damage_reduction")).orElseThrow();
+		assertTrue(queen.hasEffect(reduction));
+		assertEquals(0.5D, queen.getAttributeValue(CombatAttributes.DAMAGE_TAKEN));
 		assertFalse(caster.commandSkill(guard, queen));
 		assertTrue(queen.hurtServer(level, queen.damageSources().generic(), 10000));
 		assertTrue(queen.isAlive());
