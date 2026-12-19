@@ -558,6 +558,7 @@ class IndependentWorldTest {
 		assertEquals(saved.get("StarAge"), copy.get("StarAge"));
 		stars.forEach(Entity::discard);
 		server.tick(25);
+		checkQueenPillar(server, queen, caster);
 		var guard = Identifier.parse("lobecorp:the_queen_of_hatred_damage_reduction");
 		var helix = Identifier.parse("lobecorp:the_queen_of_hatred_helix_beam");
 		assertFalse(caster.commandSkill(helix, queen));
@@ -573,6 +574,33 @@ class IndependentWorldTest {
 		assertEquals(4, CommandSkills.available(queen).size());
 		assertFalse(caster.commandSkill(guard, queen));
 		queen.discard();
+	}
+
+	private static void checkQueenPillar(HeadlessTestServer server, Mob queen, CommandSkills caster) {
+		var level = server.overworld();
+		var pillar = Identifier.parse("lobecorp:the_queen_of_hatred_pillar_of_light");
+		var mark = queen.position().add(6, 0, 0);
+		var target = assertInstanceOf(Mob.class, EntityType.COW.create(level, EntitySpawnReason.COMMAND));
+		target.setNoAi(true);
+		target.setNoGravity(true);
+		target.setPos(mark);
+		assertTrue(level.addFreshEntity(target));
+		assertTrue(caster.commandSkill(pillar, target));
+		server.tick(16);
+		target.setPos(mark.add(0, 0, 4));
+		var replacement = assertInstanceOf(Mob.class, EntityType.COW.create(level, EntitySpawnReason.COMMAND));
+		replacement.setNoAi(true);
+		replacement.setNoGravity(true);
+		replacement.setPos(mark);
+		assertTrue(level.addFreshEntity(replacement));
+		server.tick(5);
+		assertEquals(target.getMaxHealth(), target.getHealth());
+		assertTrue(replacement.getHealth() < replacement.getMaxHealth());
+		target.discard();
+		replacement.discard();
+		server.tick(10);
+		long remaining = EntitySkillCooldownClock.remaining(queen, pillar);
+		assertTrue(remaining >= 157 && remaining <= 160, "Pillar hit cooldown: " + remaining);
 	}
 
 	private static void checkShieldPools(ServerLevel level) {
