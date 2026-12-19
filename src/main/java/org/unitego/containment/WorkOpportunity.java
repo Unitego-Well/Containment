@@ -16,9 +16,9 @@ import java.util.Set;
 import java.util.UUID;
 
 final class WorkOpportunity {
-	private static final Identifier INSTINCT = Identifier.parse("lobecorp:instinct");
+	static final Identifier INSTINCT = Identifier.parse("lobecorp:instinct");
 	static final Identifier INSIGHT = Identifier.parse("lobecorp:insight");
-	private static final Identifier ATTACHMENT = Identifier.parse("lobecorp:attachment");
+	static final Identifier ATTACHMENT = Identifier.parse("lobecorp:attachment");
 	static final Identifier REPRESSION = Identifier.parse("lobecorp:repression");
 	private static final Set<Identifier> TYPES = Set.of(INSTINCT, INSIGHT, ATTACHMENT, REPRESSION);
 	private int attempted = -1;

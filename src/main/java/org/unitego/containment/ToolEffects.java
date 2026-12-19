@@ -16,6 +16,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.virtue.Virtues;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Context;
@@ -87,6 +88,7 @@ final class ToolEffects {
 		double last = points.getLast().getBaseValue();
 		for (int index = points.size() - 1; index > 0; index--) points.get(index).setBaseValue(points.get(index - 1).getBaseValue());
 		points.getFirst().setBaseValue(last);
+		Virtues.refresh(context.actor());
 		state.putLong("containment:mirror", now + 1200);
 		return true;
 	}

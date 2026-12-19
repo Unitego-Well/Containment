@@ -9,13 +9,20 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.RandomSource;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
+import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
 import org.unitego.seedoflight.api.containment.WorkProgram;
+import org.unitego.seedoflight.api.containment.WorkRisk;
+import org.unitego.seedoflight.api.virtue.Virtues;
 
 import java.util.List;
 import java.util.Map;
@@ -23,6 +30,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class FacilityLedgerTest {
 	private static final Identifier SPECIES = Identifier.parse("example:creature");
@@ -38,6 +47,51 @@ class FacilityLedgerTest {
 	private final UUID unit = UUID.randomUUID();
 	private final WorkQueue queue = new WorkQueue();
 	private final RandomSource random = RandomSource.create(7);
+
+	@Test void growthCreditsOnlySettledBoxesAndRefreshesTheWorkersOwnAttributes() {
+		ledger.begin(owner, facility, 10);
+		var world = mock(ServerLevel.class);
+		for (LivingEntity worker : List.of(mock(ServerPlayer.class), mock(Employee.class))) {
+			var temperance = new AttributeInstance(CombatAttributes.TEMPERANCE, ignored -> {});
+			var success = new AttributeInstance(CombatAttributes.WORK_SUCCESS, ignored -> {});
+			var speed = new AttributeInstance(CombatAttributes.WORK_SPEED, ignored -> {});
+			when(worker.level()).thenReturn(world);
+			when(worker.getAttribute(CombatAttributes.TEMPERANCE)).thenReturn(temperance);
+			when(worker.getAttribute(CombatAttributes.WORK_SUCCESS)).thenReturn(success);
+			when(worker.getAttribute(CombatAttributes.WORK_SPEED)).thenReturn(speed);
+			var job = growthSession(3);
+			assertTrue(queue.start(ledger, job));
+			for (int tick = 0; tick < 140; tick++) queue.tick(ledger, job, SiteStatus.ACTIVE, 0, 0, random, worker);
+			assertFalse(queue.tick(ledger, job, SiteStatus.LEFT, 0, 0, random, worker));
+			assertFalse(queue.tick(ledger, job, SiteStatus.LEFT, 0, 0, random, worker));
+			Virtues.refresh(worker);
+			assertEquals(1.5, temperance.getBaseValue());
+			assertEquals(0.75, success.getValue());
+			assertEquals(1.5, speed.getValue());
+			var cancelled = growthSession(3);
+			assertTrue(queue.start(ledger, cancelled));
+			for (int tick = 0; tick < 140; tick++) queue.tick(ledger, cancelled, SiteStatus.ACTIVE, 0, 0, random, worker);
+			assertTrue(queue.cancel(owner, facility, unit));
+			assertFalse(queue.tick(ledger, cancelled, SiteStatus.LEFT, 0, 0, random, worker));
+			assertEquals(1.5, temperance.getBaseValue());
+			int[] limits = {30, 45, 65, 85, 101};
+			for (int rating = 1; rating <= 5; rating++) {
+				double limit = limits[rating - 1];
+				temperance.setBaseValue(limit - 1);
+				var full = growthSession(rating);
+				assertTrue(queue.start(ledger, full));
+				for (int tick = 0; tick < 280; tick++) queue.tick(ledger, full, SiteStatus.ACTIVE, 0, 0, random, worker);
+				assertEquals(limit - 1 + rating / limit, temperance.getBaseValue(), 1e-9);
+			}
+		}
+	}
+
+	private WorkQueue.Session growthSession(int rating) {
+		var type = WorkOpportunity.ATTACHMENT;
+		var program = new WorkProgram(10, Map.of(type, 1D), List.of(), 1, 1, true, new WorkRisk(0, false, Map.of(), rating));
+		return new WorkQueue.Session(owner, owner, Level.OVERWORLD, new Assignment(facility, unit, 1, SPECIES, type),
+				program, (entity, id, claim) -> SiteStatus.ACTIVE);
+	}
 
 	@Test void birdEventRequiresOneDimensionAndPaysOnceAfterRestart() {
 		var book = ledger.incidents(facility);

@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -11,6 +12,8 @@ import org.unitego.seedoflight.api.containment.FacilityService.Site;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
 import org.unitego.seedoflight.api.containment.FacilityService.WorkStatus;
 import org.unitego.seedoflight.api.containment.WorkProgram;
+import org.unitego.seedoflight.api.virtue.VirtueType;
+import org.unitego.seedoflight.api.virtue.Virtues;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -21,6 +24,11 @@ import java.util.Set;
 import java.util.UUID;
 
 final class WorkQueue {
+	private static final Map<Identifier, VirtueType> VIRTUES = Map.of(
+			WorkOpportunity.INSTINCT, VirtueType.FORTITUDE, WorkOpportunity.INSIGHT, VirtueType.PRUDENCE,
+			WorkOpportunity.ATTACHMENT, VirtueType.TEMPERANCE, WorkOpportunity.REPRESSION, VirtueType.JUSTICE);
+	private static final List<Integer> LIMITS = List.of(30, 45, 65, 85, 101);
+
 	static final class Session {
 		final UUID supervisor;
 		final UUID worker;
@@ -58,6 +66,17 @@ final class WorkQueue {
 			successBonus = success;
 		}
 		boolean finishing(double speed) { return clock.finishing(duration(speed)); }
+
+		private void grow(LivingEntity actor) {
+			var virtue = VIRTUES.get(assignment.workType());
+			if (virtue == null || processed == 0) return;
+			int rating = program.risk().rating();
+			int limit = LIMITS.get(rating - 1);
+			double remaining = limit - Virtues.basePoints(actor, virtue);
+			if (remaining <= 0) return;
+			double performance = (processed + positive) / (2D * program.boxes());
+			Virtues.addBasePoints(actor, virtue, Math.min(remaining, rating * performance * remaining / limit));
+		}
 
 		private static int duration(double speed) {
 			return Math.clamp(Math.round(280 * (1 - speed / 100)), 200, 360);
@@ -165,7 +184,10 @@ final class WorkQueue {
 		}
 		if (!remove(session)) return false;
 		boolean settled = ledger.award(session.supervisor, assignment.facility(), assignment.species(), session.program, session.positive);
-		if (settled && session.site instanceof StationWork station && actor.level() instanceof ServerLevel level) station.settled(level, session);
+		if (settled && actor != null) {
+			session.grow(actor);
+			if (session.site instanceof StationWork station && actor.level() instanceof ServerLevel level) station.settled(level, session);
+		}
 		return settled && status == SiteStatus.ACTIVE;
 	}
 }
