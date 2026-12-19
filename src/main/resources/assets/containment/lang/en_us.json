@@ -156,5 +156,19 @@
   "commands.containment.challenge.empty": "No active challenges.",
   "commands.containment.challenge.entry": "%s %s, active for %s ticks",
   "commands.containment.encounter.stats": "%s active encounters.",
-  "commands.containment.horde.stats": "%s active hordes, including %s midnight cleanups."
+  "commands.containment.horde.stats": "%s active hordes, including %s midnight cleanups.",
+  "containment.configuration.migration_cooldown": "Relocation cooldown",
+  "containment.configuration.migration_cooldown.tooltip": "Ticks between sealing a specimen and allowing it to be sealed again.",
+  "containment.configuration.meltdown_interval_ticks": "Meltdown interval",
+  "containment.configuration.meltdown_interval_ticks.tooltip": "Ticks between meltdowns.",
+  "containment.configuration.meltdown_duration_ticks": "Meltdown duration",
+  "containment.configuration.meltdown_duration_ticks.tooltip": "Ticks available to resolve each meltdown.",
+  "containment.configuration.meltdown_energy_penalty": "Meltdown energy penalty",
+  "containment.configuration.meltdown_energy_penalty.tooltip": "Energy lost when a meltdown expires.",
+  "containment.configuration.extraction_cost": "Extraction cost",
+  "containment.configuration.extraction_cost.tooltip": "Energy required to extract a dormant egg.",
+  "containment.configuration.enable_meltdown_ordeals": "Enable meltdown ordeals",
+  "containment.configuration.enable_meltdown_ordeals.tooltip": "Allow an ordeal when the meltdown threshold is reached.",
+  "containment.configuration.ordeal_meltdown_threshold": "Ordeal threshold",
+  "containment.configuration.ordeal_meltdown_threshold.tooltip": "Meltdown rounds required to trigger an ordeal."
 }

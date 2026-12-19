@@ -346,17 +346,26 @@ class FacilityLedgerTest {
 		var intake = new Intake();
 		var data = new CompoundTag();
 		data.putInt("Phase", 3);
-		var egg = intake.seal(SPECIES, unit, 5, data);
+		var egg = intake.seal(SPECIES, unit, 5, data, 1234);
 		assertNotNull(egg);
 		data.putInt("Phase", 1);
-		assertNull(intake.seal(SPECIES, unit, 6, data));
-		var restored = Intake.CODEC.parse(NbtOps.INSTANCE, Intake.CODEC.encodeStart(NbtOps.INSTANCE, intake).getOrThrow()).getOrThrow();
+		assertNull(intake.seal(SPECIES, unit, 6, data, 2345));
+		var saved = Intake.CODEC.encodeStart(NbtOps.INSTANCE, intake).getOrThrow().asCompound().orElseThrow();
+		var old = saved.copy();
+		old.remove("migration_deadlines");
+		var previous = Intake.CODEC.parse(NbtOps.INSTANCE, old).getOrThrow();
+		assertEquals(egg, previous.egg(unit));
+		assertEquals(3, previous.snapshot(egg).getIntOr("Phase", -1));
+		assertEquals(-1, previous.migrationDeadline(unit, -1));
+		var restored = Intake.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
 		assertTrue(restored.consume(egg));
 		assertEquals(3, restored.snapshot(egg).getIntOr("Phase", -1));
+		assertEquals(1234, restored.migrationDeadline(unit, 0));
 		restored.restore(egg);
 		assertTrue(restored.consume(egg));
 		restored.finish(egg);
 		assertNull(restored.snapshot(egg));
+		assertEquals(0, restored.migrationDeadline(unit, 0));
 		assertFalse(restored.consume(egg));
 	}
 

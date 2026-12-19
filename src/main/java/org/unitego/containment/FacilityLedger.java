@@ -11,7 +11,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
-import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService.Progress;
 import org.unitego.seedoflight.api.containment.ResearchBlueprint;
 import org.unitego.seedoflight.api.containment.WorkProgram;
@@ -434,17 +433,17 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean begin(UUID supervisor, UUID id, long target, long now) {
-		return begin(supervisor, id, target, now, FacilityRules.DEFAULT);
+		return begin(supervisor, id, target, now, ContainmentConfig.meltdownInterval());
 	}
 
-	boolean begin(UUID supervisor, UUID id, long target, long now, FacilityRules rules) {
+	boolean begin(UUID supervisor, UUID id, long target, long now, int interval) {
 		var account = owned(supervisor, id);
 		if (account == null || account.target != 0 || target <= 0 || target > Long.MAX_VALUE - account.settled) return false;
 		account.target = target;
 		account.shiftRevision++;
 		account.meltdownLevel = 0;
 		account.ordealTriggered = false;
-		account.nextMeltdown = now + rules.meltdownInterval();
+		account.nextMeltdown = now + interval;
 		account.meltdowns.clear();
 		setDirty();
 		return true;
@@ -475,6 +474,15 @@ final class FacilityLedger extends SavedData {
 	void meltdown(UUID id, UUID unit, int penalty) {
 		var account = accounts.get(id);
 		if (account == null || account.meltdowns.remove(unit) == null) return;
+		penalize(account, penalty);
+	}
+
+	void penalize(UUID id, int penalty) {
+		var account = accounts.get(id);
+		if (account != null && account.target > 0) penalize(account, penalty);
+	}
+
+	private void penalize(Account account, int penalty) {
 		account.pending = Math.max(0, account.pending - penalty);
 		setDirty();
 	}
@@ -497,16 +505,18 @@ final class FacilityLedger extends SavedData {
 	}
 
 	boolean schedule(UUID id, UUID unit, long now) {
-		return schedule(id, unit, now, FacilityRules.DEFAULT);
+		return schedule(id, unit, now, ContainmentConfig.meltdownInterval(), ContainmentConfig.meltdownDuration());
 	}
 
-	boolean schedule(UUID id, UUID unit, long now, FacilityRules rules) {
+	boolean schedule(UUID id, UUID unit, long now, int interval, int duration) {
 		var account = accounts.get(id);
 		if (account == null || account.target == 0 || account.nextMeltdown > now || account.meltdowns.containsKey(unit)) return false;
-		account.nextMeltdown = now + rules.meltdownInterval();
-		account.meltdowns.put(unit, now + rules.meltdownDuration());
-		if (account.meltdownLevel < Integer.MAX_VALUE) account.meltdownLevel++;
+		boolean missingSchedule = account.nextMeltdown == 0;
+		account.nextMeltdown = now + interval;
 		setDirty();
+		if (missingSchedule) return false;
+		account.meltdowns.put(unit, now + duration);
+		if (account.meltdownLevel < Integer.MAX_VALUE) account.meltdownLevel++;
 		return true;
 	}
 

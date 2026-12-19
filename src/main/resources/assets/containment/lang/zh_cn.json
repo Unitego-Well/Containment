@@ -156,5 +156,19 @@
   "commands.containment.challenge.empty": "当前没有活动挑战。",
   "commands.containment.challenge.entry": "%s %s，已进行 %s 刻",
   "commands.containment.encounter.stats": "活动遭遇共 %s 个。",
-  "commands.containment.horde.stats": "活动浪潮共 %s 个，其中深夜清扫 %s 个。"
+  "commands.containment.horde.stats": "活动浪潮共 %s 个，其中深夜清扫 %s 个。",
+  "containment.configuration.migration_cooldown": "迁移冷却",
+  "containment.configuration.migration_cooldown.tooltip": "从封存时起到允许再次封存的游戏刻数。",
+  "containment.configuration.meltdown_interval_ticks": "融毁间隔",
+  "containment.configuration.meltdown_interval_ticks.tooltip": "两轮融毁之间的游戏刻数。",
+  "containment.configuration.meltdown_duration_ticks": "融毁时限",
+  "containment.configuration.meltdown_duration_ticks.tooltip": "每轮融毁允许处理的游戏刻数。",
+  "containment.configuration.meltdown_energy_penalty": "融毁能源扣罚",
+  "containment.configuration.meltdown_energy_penalty.tooltip": "融毁处理失败时扣除的能源。",
+  "containment.configuration.extraction_cost": "提取费用",
+  "containment.configuration.extraction_cost.tooltip": "提取休眠卵所需的能源。",
+  "containment.configuration.enable_meltdown_ordeals": "启用融毁考验",
+  "containment.configuration.enable_meltdown_ordeals.tooltip": "融毁达到指定轮次时允许触发考验。",
+  "containment.configuration.ordeal_meltdown_threshold": "考验触发轮次",
+  "containment.configuration.ordeal_meltdown_threshold.tooltip": "触发考验所需的融毁轮次。"
 }

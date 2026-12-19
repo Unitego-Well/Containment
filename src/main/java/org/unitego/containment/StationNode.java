@@ -288,6 +288,10 @@ final class StationNode extends BlockEntity {
 	}
 
 	boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room) {
+		return decreaseCounter(specimen, risk, room, false);
+	}
+
+	private boolean decreaseCounter(LivingEntity specimen, WorkRisk risk, FacilityRoom room, boolean meltdown) {
 		if (!(level instanceof ServerLevel world) || risk.counter() == 0 || claim == null || !claim.matches(specimen)) return false;
 		if (world.getGameTime() >= suppressionUntil && room.poweredSuppressor(world)) {
 			suppressionUntil = world.getGameTime() + FacilitySettings.get(world.getServer()).suppressorCooldown();
@@ -314,6 +318,9 @@ final class StationNode extends BlockEntity {
 				version++;
 				ledger.occupy(facility, occupancy());
 				specimen.getPersistentData().putLong("containment:version", version);
+			} else if (!meltdown) {
+				var server = world.getServer();
+				FacilityLedger.get(server).penalize(facility, FacilitySettings.get(server).incidents().meltdownPenalty());
 			}
 		}
 		setChanged();
@@ -448,15 +455,16 @@ final class StationNode extends BlockEntity {
 		long deadline = ledger.deadline(facility, unit);
 		if (deadline == 0) {
 			var rules = FacilitySettings.get(server);
-			if (ledger.schedule(facility, unit, now, rules)) {
+			int duration = rules.meltdownDuration();
+			if (ledger.schedule(facility, unit, now, rules.meltdownInterval(), duration)) {
 				var player = server.getPlayerList().getPlayer(owner);
-				if (player != null) player.sendSystemMessage(StationDialogs.text("meltdown", claim.species.toString(), (rules.meltdownDuration() + 19L) / 20));
+				if (player != null) player.sendSystemMessage(StationDialogs.text("meltdown", claim.species.toString(), (duration + 19L) / 20));
 			}
 		} else if (deadline <= now) {
 			var room = FacilityRoom.scan(world, this);
 			if (room == null || !claim.present(world, room)) return;
 			ledger.meltdown(facility, unit, FacilitySettings.get(server).incidents().meltdownPenalty());
-			if (decreaseCounter(living, program.risk(), room)) {
+			if (decreaseCounter(living, program.risk(), room, true)) {
 				programs.queue.cancel(owner, facility, unit);
 				StationWork.breach(world, room.nearestDoor(living.position()), living, owner);
 			}

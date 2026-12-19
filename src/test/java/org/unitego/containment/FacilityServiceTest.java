@@ -1,6 +1,5 @@
 package org.unitego.containment;
 
-import com.electronwill.nightconfig.core.CommentedConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
@@ -43,13 +42,13 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.storage.SavedDataStorage;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
-import net.neoforged.fml.config.IConfigSpec;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
@@ -67,6 +66,9 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import org.unitego.seedoflight.api.combat.CombatAttachments;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.combat.CommandSkills.Offer;
+import org.unitego.seedoflight.api.containment.ChallengeRules;
+import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
+import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -200,24 +202,8 @@ class FacilityServiceTest {
 	}
 
 	private static <T> void withPenalty(String key, T defaultValue, Consumer<ModConfigSpec.ConfigValue<T>> test) {
-		var spec = ContainmentConfig.SPEC;
-		ModConfigSpec.ConfigValue<T> setting = spec.getValues().get("containment." + key);
-		assertEquals(defaultValue, setting.getDefault());
-		boolean temporary = !spec.isLoaded();
-		if (temporary) {
-			var data = CommentedConfig.inMemory();
-			spec.correct(data);
-			var loaded = mock(IConfigSpec.ILoadedConfig.class);
-			when(loaded.config()).thenReturn(data);
-			spec.acceptConfig(loaded);
-		}
-		var original = setting.get();
-		try {
-			setting.set(defaultValue);
-			test.accept(setting);
-		} finally {
-			if (temporary) spec.acceptConfig(null);
-			else setting.set(original);
+		try (var config = new ServerConfigScope()) {
+			test.accept(config.setting(key, defaultValue));
 		}
 	}
 
@@ -276,6 +262,124 @@ class FacilityServiceTest {
 			snapshots.verify(() -> Remains.capture(level, mob));
 			snapshots.verifyNoMoreInteractions();
 			verify(level).addFreshEntity(remains);
+		}
+	}
+
+	@Nested
+	class ServerSettings {
+		private final FacilitySettings facility = new FacilitySettings();
+		private final ChallengeSettings challenges = new ChallengeSettings();
+
+		@BeforeEach void loadRules() {
+			doReturn(facility).when(managers).getListener(FacilitySettings.KEY);
+			doReturn(challenges).when(managers).getListener(ChallengeSettings.KEY);
+			facility.apply(Map.of(), null, null);
+			challenges.apply(Map.of(), null, null);
+		}
+
+		private void checkRange(ModConfigSpec.ConfigValue<Integer> setting, int minimum) {
+			assertFalse(setting.getSpec().test(minimum - 1));
+			assertTrue(setting.getSpec().test(minimum));
+			assertTrue(setting.getSpec().test(Integer.MAX_VALUE));
+		}
+
+		@Test void reloadBeforeServerConfigUsesDefaultsThenTracksAllSevenLiveValues() {
+			var rules = FacilitySettings.get(server);
+			assertEquals(1200, rules.relocationCooldown());
+			assertEquals(2400, rules.meltdownInterval());
+			assertEquals(1200, rules.meltdownDuration());
+			assertEquals(10, rules.incidents().meltdownPenalty());
+			assertEquals(30, rules.extractEnergy());
+			assertEquals(Mode.ORDEAL.defaults, ChallengeSettings.get(server, Mode.ORDEAL));
+			try (var config = new ServerConfigScope()) {
+				var cooldown = config.setting("migration_cooldown", 1200);
+				var interval = config.setting("meltdown_interval_ticks", 2400);
+				var duration = config.setting("meltdown_duration_ticks", 1200);
+				var penalty = config.setting("meltdown_energy_penalty", 10);
+				var price = config.setting("extraction_cost", 30);
+				var enabled = config.setting("enable_meltdown_ordeals", false);
+				var threshold = config.setting("ordeal_meltdown_threshold", 3);
+				for (var setting : List.of(cooldown, penalty, price)) checkRange(setting, 0);
+				for (var setting : List.of(interval, duration, threshold)) checkRange(setting, 1);
+				cooldown.set(0);
+				interval.set(1);
+				duration.set(19);
+				penalty.set(0);
+				price.set(0);
+				enabled.set(true);
+				threshold.set(Integer.MAX_VALUE);
+				assertEquals(0, rules.relocationCooldown());
+				assertEquals(1, rules.meltdownInterval());
+				assertEquals(19, rules.meltdownDuration());
+				assertEquals(0, rules.incidents().meltdownPenalty());
+				assertEquals(0, rules.extractEnergy());
+				assertTrue(ChallengeSettings.get(server, Mode.ORDEAL).enabled());
+				assertEquals(Integer.MAX_VALUE, ChallengeSettings.get(server, Mode.ORDEAL).meltdownThreshold());
+				assertEquals(Mode.MEMORY.defaults, ChallengeSettings.get(server, Mode.MEMORY));
+			}
+			assertEquals(2400, rules.meltdownInterval());
+			assertEquals(Mode.ORDEAL.defaults, ChallengeSettings.get(server, Mode.ORDEAL));
+		}
+
+		@Test void packReplacesTheWholeJavaRuleAndRemovingOverridesRestoresLiveConfig() {
+			var preset = new FacilityRules(4, 8, 13, 2, 40, 60, 100, 80, 6);
+			Consumer<FacilityRules.Configure> costs = event -> event.set(preset);
+			Consumer<ChallengeRules.Configure> ordeal = event -> event.set(Mode.ORDEAL, Mode.ORDEAL.defaults);
+			try (var config = new ServerConfigScope()) {
+				var price = config.setting("extraction_cost", 30);
+				price.set(7);
+				config.setting("migration_cooldown", 1200).set(0);
+				config.setting("meltdown_interval_ticks", 2400).set(1);
+				config.setting("meltdown_duration_ticks", 1200).set(2);
+				config.setting("meltdown_energy_penalty", 10).set(6);
+				config.setting("enable_meltdown_ordeals", false).set(true);
+				config.setting("ordeal_meltdown_threshold", 3).set(1);
+				NeoForge.EVENT_BUS.addListener(FacilityRules.Configure.class, costs);
+				NeoForge.EVENT_BUS.addListener(ChallengeRules.Configure.class, ordeal);
+				try {
+					loadRules();
+					assertEquals(13, facility.extractEnergy());
+					assertEquals(40, facility.meltdownInterval());
+					assertEquals(60, facility.meltdownDuration());
+					assertEquals(80, facility.relocationCooldown());
+					assertEquals(10, facility.incidents().meltdownPenalty());
+					assertEquals(Mode.ORDEAL.defaults, ChallengeSettings.get(server, Mode.ORDEAL));
+					var pack = pack("containment/facility_rules", Identifier.parse("lobecorp:default"), """
+							{"extract_energy":30,"meltdown_duration":20,"incidents":{"meltdown_penalty":9}}
+							""");
+					facility.apply(facility.prepare(pack, null), pack, null);
+					var events = pack("containment/challenges", Mode.ORDEAL.id, """
+							{"enabled":true,"duration":400,"width":20,"quota":2,"meltdown_threshold":5}
+							""");
+					challenges.apply(challenges.prepare(events, null), events, null);
+					price.set(11);
+					assertEquals(30, facility.extractEnergy());
+					assertEquals(2400, facility.meltdownInterval());
+					assertEquals(20, facility.meltdownDuration());
+					assertEquals(1200, facility.relocationCooldown());
+					assertEquals(9, facility.incidents().meltdownPenalty());
+					assertEquals(5, ChallengeSettings.get(server, Mode.ORDEAL).meltdownThreshold());
+					assertEquals(400, ChallengeSettings.get(server, Mode.ORDEAL).duration());
+					loadRules();
+					assertEquals(13, facility.extractEnergy());
+					assertFalse(ChallengeSettings.get(server, Mode.ORDEAL).enabled());
+				} finally {
+					NeoForge.EVENT_BUS.unregister(ordeal);
+					NeoForge.EVENT_BUS.unregister(costs);
+				}
+				loadRules();
+				assertEquals(11, facility.extractEnergy());
+				assertTrue(ChallengeSettings.get(server, Mode.ORDEAL).enabled());
+				assertEquals(1, ChallengeSettings.get(server, Mode.ORDEAL).meltdownThreshold());
+			}
+		}
+
+		@Test void invalidShortPackTimingStillRejectsTheEntireFile() {
+			for (var key : List.of("meltdown_interval", "meltdown_duration")) {
+				var invalid = pack("containment/facility_rules", Identifier.parse("lobecorp:default"), "{\"" + key + "\":19}");
+				var error = assertThrows(IllegalArgumentException.class, () -> facility.prepare(invalid, null));
+				assertTrue(error.getMessage().contains("lobecorp:containment/facility_rules/default.json"));
+			}
 		}
 	}
 
@@ -380,6 +484,187 @@ class FacilityServiceTest {
 			click(begin);
 			click(choice(terminal, 0));
 			assertTrue(service.status(player, core.facility(), core.link().unit()).orElseThrow().paused());
+		}
+
+		private void loadNonEscapableProgram() {
+			var programs = new WorkPrograms();
+			var data = pack("containment/work_programs", COW, """
+					{"boxes":1,"preferences":{"extra:study":0},"risk":{"counter":1,"escapable":false}}
+					""");
+			programs.apply(programs.prepare(data, null), data, null);
+			doReturn(programs).when(managers).getListener(WorkPrograms.KEY);
+		}
+
+		@Test void savedMeltdownsKeepTheirDeadlineButChargeTheLivePenaltyOnlyOnce() {
+			loadNonEscapableProgram();
+			doReturn(new ChallengeSettings()).when(managers).getListener(ChallengeSettings.KEY);
+			core.ensureFacility(player, service);
+			assertTrue(core.register(level, service));
+			var account = core.facility();
+			var unit = core.link().unit();
+			try (var config = new ServerConfigScope()) {
+				var interval = config.setting("meltdown_interval_ticks", 2400);
+				var duration = config.setting("meltdown_duration_ticks", 1200);
+				var penalty = config.setting("meltdown_energy_penalty", 10);
+				interval.set(1);
+				duration.set(7);
+				when(level.getGameTime()).thenReturn(99L);
+				assertTrue(service.beginShift(player, account, 50));
+				var ledger = FacilityLedger.get(server);
+				assertTrue(ledger.convert(worker, account, 17));
+				core.tickCore();
+				assertEquals(0, ledger.deadline(account, unit));
+				when(level.getGameTime()).thenReturn(100L);
+				core.tickCore();
+				assertEquals(107, ledger.deadline(account, unit));
+				var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+				interval.set(41);
+				duration.set(3);
+				penalty.set(4);
+				var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+				var storage = level.getDataStorage();
+				doReturn(restored).when(storage).computeIfAbsent(any());
+				assertEquals(107, restored.deadline(account, unit));
+				when(level.getGameTime()).thenReturn(120L);
+				core.tickCore();
+				assertNotNull(core.claim());
+				assertEquals(13, service.progress(player, account, COW).orElseThrow().pendingEnergy());
+				assertEquals(0, restored.deadline(account, unit));
+				when(level.getGameTime()).thenReturn(140L);
+				core.tickCore();
+				assertEquals(143, restored.deadline(account, unit));
+				penalty.set(Integer.MAX_VALUE);
+				when(level.getGameTime()).thenReturn(160L);
+				core.tickCore();
+				assertEquals(0, service.progress(player, account, COW).orElseThrow().pendingEnergy());
+				when(level.getGameTime()).thenReturn(180L);
+				core.tickCore();
+				assertEquals(0, restored.deadline(account, unit));
+				when(level.getGameTime()).thenReturn(200L);
+				core.tickCore();
+				assertEquals(203, restored.deadline(account, unit));
+			}
+		}
+
+		@Test void failedWorkAtZeroChargesOnlyNonEscapableSpecimensWithoutAMeltdown() {
+			loadNonEscapableProgram();
+			reserve();
+			assertTrue(FacilityLedger.get(server).convert(worker, core.facility(), 11));
+			try (var config = new ServerConfigScope()) {
+				config.setting("meltdown_energy_penalty", 10).set(3);
+				move(INSIDE);
+				advance(280);
+				assertNotNull(core.claim());
+				assertEquals(8, service.progress(player, core.facility(), COW).orElseThrow().pendingEnergy());
+			}
+		}
+
+		@Test void legacyShiftOnlySeedsMissingTimesAndKeepsPaidExtractionAndOrdealProgress() {
+			var old = new CompoundTag();
+			old.store("supervisor", UUIDUtil.CODEC, worker);
+			old.putBoolean("shift_active", true);
+			old.putLong("energy_target", 30);
+			old.putLong("pending_shift_energy", 11);
+			old.putLong("settled_energy", 5);
+			old.put("research", new CompoundTag());
+			old.putInt("meltdown_level", 2);
+			old.store("extraction_choices", Identifier.CODEC.listOf(), List.of(COW));
+			old.putLong("extraction_paid_cost", 18);
+			var ledger = FacilityLedger.get(server);
+			var missing = UUID.randomUUID();
+			var scheduled = UUID.randomUUID();
+			var tools = ToolPrograms.current(server);
+			var legacy = new LegacyFacilities(new CompoundTag());
+			assertTrue(ledger.importAccount(missing, worker, old, tools, legacy));
+			old.putLong("next_meltdown_game_time", 105);
+			assertTrue(ledger.importAccount(scheduled, worker, old, tools, legacy));
+			try (var config = new ServerConfigScope()) {
+				config.setting("meltdown_interval_ticks", 2400).set(12);
+				config.setting("meltdown_duration_ticks", 1200).set(4);
+				config.setting("extraction_cost", 30).set(1);
+				config.setting("ordeal_meltdown_threshold", 3).set(2);
+				doReturn(new ChallengeSettings()).when(managers).getListener(ChallengeSettings.KEY);
+				var unit = core.link().unit();
+				assertTrue(ledger.eligible(worker, scheduled, ChallengeSettings.get(server, Mode.ORDEAL).meltdownThreshold()));
+				assertFalse(ledger.schedule(missing, unit, 100));
+				assertFalse(ledger.schedule(missing, unit, 111));
+				assertTrue(ledger.schedule(missing, unit, 112));
+				assertEquals(116, ledger.deadline(missing, unit));
+				assertFalse(ledger.schedule(scheduled, unit, 104));
+				assertTrue(ledger.schedule(scheduled, unit, 105));
+				assertEquals(109, ledger.deadline(scheduled, unit));
+				assertTrue(ledger.refundMissing(worker, scheduled, List.of()));
+				assertEquals(23, service.progress(player, scheduled, COW).orElseThrow().settledEnergy());
+			}
+		}
+
+		@Test void extractionRefundsThePriceActuallyPaidBeforeConfigChanged() {
+			var account = assignment.facility();
+			var ledger = FacilityLedger.get(server);
+			assertTrue(service.beginShift(player, account, 20));
+			assertTrue(ledger.convert(worker, account, 20));
+			assertTrue(service.settleShift(player, account));
+			try (var config = new ServerConfigScope()) {
+				var cost = config.setting("extraction_cost", 30);
+				assertFalse(SpecimenIntake.extract(player, account));
+				cost.set(13);
+				assertTrue(SpecimenIntake.extract(player, account));
+				assertEquals(7, service.progress(player, account, COW).orElseThrow().settledEnergy());
+				var saved = FacilityLedger.CODEC.encodeStart(NbtOps.INSTANCE, ledger).getOrThrow();
+				cost.set(0);
+				var restored = FacilityLedger.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+				var storage = level.getDataStorage();
+				doReturn(restored).when(storage).computeIfAbsent(any());
+				assertEquals(13, restored.intake(worker, account).paid());
+				assertTrue(restored.refundMissing(worker, account, List.of()));
+				assertFalse(restored.refundMissing(worker, account, List.of()));
+				assertTrue(SpecimenIntake.extract(player, account));
+				assertEquals(0, restored.intake(worker, account).paid());
+				assertEquals(20, service.progress(player, account, COW).orElseThrow().settledEnergy());
+			}
+		}
+
+		@Test void ordealChecksLiveThresholdButKeepsTheStartedRunAcrossReload() {
+			doReturn(new ChallengeSettings()).when(managers).getListener(ChallengeSettings.KEY);
+			core.ensureFacility(player, service);
+			var ledger = FacilityLedger.get(server);
+			assertTrue(service.beginShift(player, core.facility(), 50));
+			assertTrue(ledger.schedule(core.facility(), core.link().unit(), 2400));
+			when(level.getGameTime()).thenReturn(2400L);
+			var border = mock(WorldBorder.class);
+			when(level.getWorldBorder()).thenReturn(border);
+			when(border.isWithinBounds(any(BlockPos.class))).thenReturn(true);
+			var challenges = new Challenges(Map.of());
+			var started = new AtomicReference<UUID>();
+			var participant = mock(Sweeper.class);
+			try (var config = new ServerConfigScope(); var spawns = mockStatic(Sweeper.class)) {
+				spawns.when(() -> Sweeper.spawn(eq(level), any(UUID.class), any(Challenges.Run.class), eq(0))).thenAnswer(call -> {
+					started.set(call.getArgument(1));
+					return participant;
+				});
+				var enabled = config.setting("enable_meltdown_ordeals", false);
+				var threshold = config.setting("ordeal_meltdown_threshold", 3);
+				threshold.set(1);
+				Challenges.ordeal(level, core, ledger);
+				enabled.set(true);
+				threshold.set(2);
+				Challenges.ordeal(level, core, ledger);
+				spawns.verifyNoInteractions();
+				threshold.set(1);
+				var storage = level.getDataStorage();
+				doReturn(challenges, ledger).when(storage).computeIfAbsent(any());
+				Challenges.ordeal(level, core, ledger);
+				assertNotNull(started.get());
+				assertFalse(ledger.eligible(worker, core.facility(), 1));
+				var saved = Challenges.CODEC.encodeStart(NbtOps.INSTANCE, challenges).getOrThrow();
+				enabled.set(false);
+				threshold.set(9);
+				var restored = Challenges.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow().run(started.get());
+				assertTrue(restored.active(ledger, 2401));
+				assertTrue(restored.rules().enabled());
+				assertEquals(1, restored.rules().meltdownThreshold());
+				assertFalse(ChallengeSettings.get(server, Mode.ORDEAL).enabled());
+			}
 		}
 
 		@Test
@@ -1227,8 +1512,8 @@ class FacilityServiceTest {
 		assertEquals(Map.of(2, 3), Employees.fee(inventory, rules.hireEmeralds()));
 		assertTrue(service.beginShift(player, assignment.facility(), 9));
 		var ledger = FacilityLedger.get(server);
-		assertFalse(ledger.schedule(assignment.facility(), assignment.unit(), 99, rules));
-		assertTrue(ledger.schedule(assignment.facility(), assignment.unit(), 100, rules));
+		assertFalse(ledger.schedule(assignment.facility(), assignment.unit(), 99, rules.meltdownInterval(), rules.meltdownDuration()));
+		assertTrue(ledger.schedule(assignment.facility(), assignment.unit(), 100, rules.meltdownInterval(), rules.meltdownDuration()));
 		assertEquals(160, ledger.deadline(assignment.facility(), assignment.unit()));
 	}
 

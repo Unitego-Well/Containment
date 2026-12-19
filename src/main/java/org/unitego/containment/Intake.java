@@ -32,7 +32,8 @@ final class Intake {
 			Codec.LONG.fieldOf("revision").forGetter(Intake::revision),
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Egg.CODEC).fieldOf("eggs").forGetter(intake -> intake.eggs),
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, CompoundTag.CODEC).optionalFieldOf("sealed", Map.of()).forGetter(intake -> intake.sealed),
-			UUIDUtil.CODEC.listOf().optionalFieldOf("recoveries", List.of()).forGetter(intake -> List.copyOf(intake.recoveries))
+			UUIDUtil.CODEC.listOf().optionalFieldOf("recoveries", List.of()).forGetter(intake -> List.copyOf(intake.recoveries)),
+			Codec.unboundedMap(UUIDUtil.STRING_CODEC, Codec.LONG).optionalFieldOf("migration_deadlines", Map.of()).forGetter(intake -> intake.migrationDeadlines)
 	).apply(fields, Intake::new));
 	private List<Identifier> options;
 	private long paid;
@@ -40,9 +41,11 @@ final class Intake {
 	private final Map<UUID, Egg> eggs;
 	private final Map<UUID, CompoundTag> sealed;
 	private final Set<UUID> recoveries;
+	private final Map<UUID, Long> migrationDeadlines;
 
-	Intake() { this(List.of(), 0, 0, Map.of(), Map.of(), List.of()); }
-	private Intake(List<Identifier> options, long paid, long revision, Map<UUID, Egg> eggs, Map<UUID, CompoundTag> sealed, List<UUID> recoveries) {
+	Intake() { this(List.of(), 0, 0, Map.of(), Map.of(), List.of(), Map.of()); }
+	private Intake(List<Identifier> options, long paid, long revision, Map<UUID, Egg> eggs, Map<UUID, CompoundTag> sealed,
+	               List<UUID> recoveries, Map<UUID, Long> migrationDeadlines) {
 		if (paid < 0 || revision < 0 || options.size() > 3 || options.isEmpty() && paid != 0
 				|| new HashSet<>(options).size() != options.size()) throw new IllegalArgumentException("Invalid extraction ledger");
 		this.options = List.copyOf(options);
@@ -52,15 +55,24 @@ final class Intake {
 		this.sealed = new HashMap<>(sealed);
 		this.recoveries = new HashSet<>(recoveries);
 		this.recoveries.retainAll(eggs.keySet());
+		this.migrationDeadlines = new HashMap<>(migrationDeadlines);
 	}
 
 	static Intake readLegacy(CompoundTag account) {
 		var choices = account.read("extraction_choices", Identifier.CODEC.listOf()).orElse(List.of());
-		var previous = new Intake(choices, account.getLongOr("extraction_paid_cost", 0), account.getLongOr("extraction_revision", 0), Map.of(), Map.of(), List.of());
+		var previous = new Intake(choices, account.getLongOr("extraction_paid_cost", 0), account.getLongOr("extraction_revision", 0),
+				Map.of(), Map.of(), List.of(), Map.of());
 		var subjects = account.getCompoundOrEmpty("specimens");
 		for (var key : subjects.keySet()) {
 			var data = subjects.getCompoundOrEmpty(key);
-			if (!data.getStringOr("state", "").equals("DORMANT_EGG")) continue;
+			var state = data.getStringOr("state", "");
+			long deadline = data.getLongOr("migration_expire_game_time", 0);
+			if (!state.equals("DORMANT_EGG")) {
+				if (deadline > 0 && (state.equals("CONTAINED") || state.equals("REVIVING") || state.equals("BREACHED"))) {
+					previous.migrationDeadlines.put(UUID.fromString(key), deadline);
+				}
+				continue;
+			}
 			var species = data.read("definition", Identifier.CODEC).orElse(null);
 			long version = data.getLongOr("claim_version", -1);
 			if (version < 0 || version >= Long.MAX_VALUE - 1 || species == null || data.contains("entity")
@@ -72,8 +84,9 @@ final class Intake {
 					|| origin.isPresent() != unit.isPresent()) continue;
 			boolean recovery = data.getBooleanOr("pending_recovery_drop", false);
 			if (recovery && (unit.isPresent() || data.read("last_position", GlobalPos.CODEC).isEmpty())) continue;
-			previous.eggs.put(id, new Egg(species, id, version, !recovery && data.getLongOr("migration_expire_game_time", 0) > 0, origin, unit));
+			previous.eggs.put(id, new Egg(species, id, version, !recovery && deadline > 0, origin, unit));
 			if (recovery) previous.recoveries.add(id);
+			else if (deadline > 0) previous.migrationDeadlines.put(id, deadline);
 		}
 		return previous;
 	}
@@ -108,16 +121,19 @@ final class Intake {
 	}
 	boolean recovery(Egg egg) { return !egg.relocated && egg.origin.isEmpty() && egg.unit.isEmpty() && recoveries.contains(egg.specimen); }
 	void restore(Egg egg) { eggs.putIfAbsent(egg.specimen, egg); }
-	Egg seal(Identifier species, UUID entity, long version, CompoundTag data) {
+	long migrationDeadline(UUID specimen, long fallback) { return migrationDeadlines.getOrDefault(specimen, fallback); }
+	Egg seal(Identifier species, UUID entity, long version, CompoundTag data, long deadline) {
 		if (eggs.containsKey(entity) || version < 0 || version == Long.MAX_VALUE) return null;
 		var egg = new Egg(species, entity, version + 1, true, Optional.empty(), Optional.empty());
 		eggs.put(entity, egg);
 		sealed.put(entity, data.copy());
+		migrationDeadlines.put(entity, deadline);
 		return egg;
 	}
 	CompoundTag snapshot(Egg egg) { return sealed.get(egg.specimen); }
 	void finish(Egg egg) {
 		sealed.remove(egg.specimen);
+		migrationDeadlines.remove(egg.specimen);
 		recoveries.remove(egg.specimen);
 	}
 }

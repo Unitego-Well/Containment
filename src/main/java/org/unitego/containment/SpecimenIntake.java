@@ -115,8 +115,14 @@ final class SpecimenIntake {
 		var room = FacilityRoom.scan(level, node);
 		if (room == null || room.open()) return false;
 		var subject = node.claim().inRoom(level, room);
-		if (subject == null || subject.isPassenger() || subject.isVehicle()
-				|| subject.getPersistentData().getLongOr("containment:relocate", 0) > level.getGameTime()) return false;
+		if (subject == null || subject.isPassenger() || subject.isVehicle()) return false;
+		var identity = specimenId(subject);
+		var occupied = ledger.occupancy(node.facility(), node.link().unit());
+		if (identity == null || occupied == null || occupied.vacant() || !occupied.core().equals(node.link())
+				|| occupied.revision() != node.version() || !occupied.specimen().equals(identity)
+				|| !occupied.entity().equals(subject.getUUID())) return false;
+		long now = level.getGameTime();
+		if (subject.getPersistentData().getLongOr("containment:relocate", 0) > now || intake.migrationDeadline(identity, 0) > now) return false;
 		var report = new ProblemReporter.Collector();
 		var output = TagValueOutput.createWithContext(report, level.registryAccess());
 		if (subject instanceof SpecimenIdentity) {
@@ -127,9 +133,8 @@ final class SpecimenIntake {
 		if (!report.isEmpty()) return false;
 		var stack = new ItemStack(FacilityBlocks.EGG.get());
 		var species = node.claim().species();
-		var identity = specimenId(subject);
-		if (identity == null) return false;
-		var egg = intake.seal(species, identity, node.version(), output.buildResult());
+		long deadline = now + FacilitySettings.get(server).relocationCooldown();
+		var egg = intake.seal(species, identity, node.version(), output.buildResult(), deadline);
 		if (egg == null) return false;
 		stack.set(FacilityBlocks.TOKEN.get(), egg);
 		stack.set(DataComponents.CUSTOM_NAME, StationDialogs.text("egg", species.toString()));
@@ -162,8 +167,15 @@ final class SpecimenIntake {
 			var service = FacilityService.find(server).orElseThrow();
 			if (service.program(egg.species()).isEmpty() && service.tool(egg.species()).isEmpty()) return false;
 			if (!occupants(level, room, service).isEmpty()) return false;
-			var specimen = restore(level, egg, intake.snapshot(egg));
+			var saved = intake.snapshot(egg);
+			var specimen = restore(level, egg, saved);
 			if (specimen == null) return false;
+			if (egg.relocated()) {
+				long deadline = intake.migrationDeadline(egg.specimen(), -1);
+				// 旧独立版快照未保存封存时刻，沿用其放置时起算的行为。
+				if (deadline < 0 && saved != null) deadline = level.getGameTime() + FacilitySettings.get(server).relocationCooldown();
+				if (deadline >= 0) specimen.getPersistentData().putLong("containment:relocate", deadline);
+			}
 			placed = spawn(level, node, service, room, specimen, egg.version());
 			if (!placed) return false;
 			intake.finish(egg);
@@ -194,7 +206,7 @@ final class SpecimenIntake {
 			specimen.load(TagValueInput.create(report, level.registryAccess(), saved.copy()));
 			var data = specimen.getPersistentData();
 			if (!report.isEmpty() || !specimen.isAlive() || !egg.specimen().equals(specimenId(specimen))) return null;
-			data.putLong("containment:relocate", level.getGameTime() + FacilitySettings.get(level.getServer()).relocationCooldown());
+			data.store("containment:specimen", UUIDUtil.CODEC, egg.specimen());
 		}
 		return SpecimenIdentity.matches(specimen, egg.species()) ? specimen : null;
 	}

@@ -510,6 +510,46 @@ class CoreRecoveryTest {
 		assertNull(ledger.issuer(owner, replacement.facility(), replacement.link(), egg));
 	}
 
+	@Test void sealedDeadlineSurvivesRejectedPlacementAndRestart() {
+		var snapshot = new CompoundTag();
+		snapshot.putString("id", SPECIES.toString());
+		var egg = intake().seal(SPECIES, specimen, 41, snapshot, 117);
+		assertNotNull(egg);
+		assertTrue(intake().consume(egg));
+		intake().restore(egg);
+		restart();
+		assertEquals(117, intake().migrationDeadline(specimen, 0));
+		assertEquals(snapshot, intake().snapshot(egg));
+		assertTrue(intake().consume(egg));
+		intake().finish(egg);
+		assertEquals(-1, intake().migrationDeadline(specimen, -1));
+		assertNull(intake().snapshot(egg));
+	}
+
+	@Test void legacyMigrationDeadlinesRemainAbsoluteForSealedAndContainedSpecimens() {
+		var source = new CompoundTag();
+		var records = new CompoundTag();
+		var record = new CompoundTag();
+		record.putString("state", "DORMANT_EGG");
+		record.putLong("claim_version", 70);
+		record.putLong("migration_expire_game_time", 1500);
+		record.store("definition", Identifier.CODEC, SPECIES);
+		records.put(specimen.toString(), record);
+		var contained = UUID.randomUUID();
+		var active = record.copy();
+		active.putString("state", "CONTAINED");
+		active.putLong("migration_expire_game_time", 2200);
+		active.store("entity", UUIDUtil.CODEC, entity);
+		records.put(contained.toString(), active);
+		source.put("specimens", records);
+		var saved = Intake.CODEC.encodeStart(NbtOps.INSTANCE, Intake.readLegacy(source)).getOrThrow();
+		var restored = Intake.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+		assertTrue(restored.egg(specimen).relocated());
+		assertNull(restored.egg(contained));
+		assertEquals(1500, restored.migrationDeadline(specimen, 0));
+		assertEquals(2200, restored.migrationDeadline(contained, 0));
+	}
+
 	@Test void legacyRecoveryIsNotRelocationEvenWhenAnOldMigrationCooldownRemains() {
 		var source = new CompoundTag();
 		var records = new CompoundTag();
@@ -526,6 +566,7 @@ class CoreRecoveryTest {
 		var previous = Intake.readLegacy(source);
 		var egg = previous.egg(specimen);
 		assertFalse(egg.relocated());
+		assertEquals(0, previous.migrationDeadline(specimen, 0));
 		assertTrue(previous.recovery(egg));
 		record.store("entity", UUIDUtil.CODEC, entity);
 		assertNull(Intake.readLegacy(source).egg(specimen));
