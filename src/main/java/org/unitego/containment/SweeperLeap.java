@@ -8,6 +8,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.Goal;
 import org.unitego.seedoflight.api.combat.CombatRelations;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.control.Stun;
 import org.unitego.seedoflight.api.combat.Remains;
 import org.unitego.seedoflight.api.combat.ResourceBreaks;
@@ -19,12 +20,13 @@ import java.util.Set;
 import java.util.UUID;
 
 final class SweeperLeap extends Goal {
+	private static final Identifier LEAP = Identifier.parse("lobecorp:sweeper_leap");
 	private static final Identifier RESISTANCE = Identifier.parse("lobecorp:sweeper_leap_knockback_resistance");
 	private static final Identifier SAFE_FALL = Identifier.parse("lobecorp:sweeper_leap_safe_fall_distance");
 	private final Sweeper owner;
 	private final Set<UUID> contacts = new HashSet<>();
 	private LivingEntity target;
-	private long ready;
+	private long nextPathCheck;
 	private int windup;
 	private int airborne;
 	private int recovery;
@@ -48,10 +50,11 @@ final class SweeperLeap extends Goal {
 
 	@Override public boolean canUse() {
 		long now = owner.level().getGameTime();
-		if (now < ready || !owner.onGround() || ResourceBreaks.preventsCombat(owner)) return false;
+		if (now < nextPathCheck || !owner.onGround() || owner.isNoAi() || ResourceBreaks.preventsCombat(owner)
+				|| EntitySkillCooldownClock.remaining(owner, LEAP) > 0) return false;
 		var candidate = owner.getTarget();
 		if (!valid(candidate) || owner.distanceToSqr(candidate) <= 4) return false;
-		ready = now + 5;
+		nextPathCheck = now + 5;
 		if (LeapPath.solve(owner, candidate.position()) == null) return false;
 		target = candidate;
 		return true;
@@ -74,6 +77,10 @@ final class SweeperLeap extends Goal {
 
 	@Override public void tick() {
 		if (!(owner.level() instanceof ServerLevel level)) return;
+		if (!owner.isAlive() || owner.isNoAi() || ResourceBreaks.preventsCombat(owner)) {
+			stop();
+			return;
+		}
 		if (recovery > 0) {
 			recovery--;
 			return;
@@ -83,7 +90,7 @@ final class SweeperLeap extends Goal {
 			if (--windup > 0) return;
 			var path = LeapPath.solve(owner, target.position());
 			if (path == null) return;
-			ready = level.getGameTime() + 100;
+			EntitySkillCooldownClock.set(owner, LEAP, 100);
 			previousFriction = owner.shouldDiscardFriction();
 			owner.setDiscardFriction(true);
 			flying = true;

@@ -31,6 +31,9 @@ import net.neoforged.neoforge.event.entity.living.LivingDropsEvent;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
+import org.unitego.seedoflight.api.combat.CombatAttributes;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
+
 import java.util.UUID;
 
 final class Sweeper extends PathfinderMob implements Enemy {
@@ -50,7 +53,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 		bus.addListener((EntityAttributeCreationEvent event) -> event.put(TYPE.get(), Mob.createMobAttributes()
 				.add(Attributes.MAX_HEALTH, 25).add(Attributes.ARMOR, 8).add(Attributes.ARMOR_TOUGHNESS, 2)
 				.add(Attributes.ATTACK_DAMAGE, 6).add(Attributes.MOVEMENT_SPEED, 0.23).add(Attributes.ATTACK_KNOCKBACK, 1)
-				.add(Attributes.KNOCKBACK_RESISTANCE, 0.4).build()));
+				.add(Attributes.KNOCKBACK_RESISTANCE, 0.4).add(CombatAttributes.SKILL_COOLDOWN_SPEED).build()));
 	}
 
 	private Sweeper(EntityType<Sweeper> type, Level level) { super(type, level); }
@@ -99,7 +102,7 @@ final class Sweeper extends PathfinderMob implements Enemy {
 	}
 
 	@Override public void tick() {
-		if (leap != null && leap.flying() && (isNoAi() || !isAlive())) leap.stop();
+		if (leap != null && leap.flying() && (isNoAi() || !isAlive() || ResourceBreaks.preventsCombat(this))) leap.stop();
 		if (event != null && level() instanceof ServerLevel level && (tickCount == 0 || tickCount % 10 == 0)) {
 			var server = level.getServer();
 			var run = Challenges.get(server).run(event);

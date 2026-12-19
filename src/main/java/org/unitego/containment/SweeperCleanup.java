@@ -1,6 +1,7 @@
 package org.unitego.containment;
 
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -16,7 +17,9 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
 import org.unitego.containment.conductor.ConductorOrders;
+import org.unitego.seedoflight.api.combat.EntitySkillCooldownClock;
 import org.unitego.seedoflight.api.combat.Remains;
+import org.unitego.seedoflight.api.combat.ResourceBreaks;
 
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -26,6 +29,8 @@ final class SweeperCleanup extends Goal {
 			NeoForgeRegistries.Keys.ATTACHMENT_TYPES, "lobecorp");
 	private static final DeferredHolder<AttachmentType<?>, AttachmentType<Float>> PROGRESS = TYPES.register(
 			"reassembly_progress", () -> AttachmentType.builder(() -> 0F).build());
+	private static final Identifier SWEEP = Identifier.parse("lobecorp:sweeper_sweep");
+	private static final Identifier REASSEMBLE = Identifier.parse("lobecorp:sweeper_reassemble");
 	private final Sweeper worker;
 	private Entity target;
 	private int windup;
@@ -41,7 +46,8 @@ final class SweeperCleanup extends Goal {
 	}
 
 	private boolean available() {
-		return worker.challenge() == null && worker.getTarget() == null && !ConductorOrders.assigned(worker);
+		return worker.isAlive() && !worker.isNoAi() && worker.challenge() == null && worker.getTarget() == null
+				&& !ConductorOrders.assigned(worker) && !ResourceBreaks.preventsCombat(worker);
 	}
 
 	@Override public boolean canUse() {
@@ -56,9 +62,10 @@ final class SweeperCleanup extends Goal {
 
 	private boolean eligible(Entity entity) {
 		if (!entity.isAlive()) return false;
-		if (entity instanceof ItemEntity item) return !item.getItem().isEmpty();
+		if (entity instanceof ItemEntity item) return !item.getItem().isEmpty() && EntitySkillCooldownClock.remaining(worker, SWEEP) == 0;
 		if (!(entity instanceof Remains remains)) return false;
-		return !remains.represents(Sweeper.TYPE.get()) || !remains.snapshot().contains("Challenge")
+		if (!remains.represents(Sweeper.TYPE.get())) return EntitySkillCooldownClock.remaining(worker, SWEEP) == 0;
+		return EntitySkillCooldownClock.remaining(worker, REASSEMBLE) == 0 && !remains.snapshot().contains("Challenge")
 				&& worker.biomass() >= remains.getMaxHealth() * 0.1F;
 	}
 
@@ -76,7 +83,9 @@ final class SweeperCleanup extends Goal {
 	}
 
 	@Override public void stop() {
-		if (available()) worker.getNavigation().stop();
+		if (worker.getTarget() == null && !ConductorOrders.assigned(worker)) worker.getNavigation().stop();
+		EntitySkillCooldownClock.set(worker, SWEEP, 15);
+		EntitySkillCooldownClock.set(worker, REASSEMBLE, 15);
 		target = null;
 		nextScan = worker.level().getGameTime() + 15;
 	}
@@ -88,7 +97,7 @@ final class SweeperCleanup extends Goal {
 	}
 
 	@Override public void tick() {
-		if (!(worker.level() instanceof ServerLevel level) || target == null || !target.isAlive()) return;
+		if (!(worker.level() instanceof ServerLevel level) || target == null || !target.isAlive() || !available()) return;
 		worker.getLookControl().setLookAt(target);
 		boolean inRange = target instanceof Remains remains ? worker.isWithinMeleeAttackRange(remains)
 				: worker.distanceToSqr(target) <= 4;

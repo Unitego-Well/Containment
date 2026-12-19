@@ -1,6 +1,13 @@
 package org.unitego.containment;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.world.effect.MobEffectInstance;
+import org.unitego.seedoflight.api.combat.CombatAttachments;
+import org.unitego.seedoflight.api.control.Stun;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageSources;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -40,6 +47,28 @@ class SweeperTest {
 	private float damage(float amount) {
 		var container = new DamageContainer(source, amount);
 		return NeoForge.EVENT_BUS.post(new LivingDamageEvent.Pre(mob, container)).getNewDamage();
+	}
+
+	@Test void storedLeapDelaySkipsPathfindingAndCleanupCancellationLocksBothSkills() {
+		var leap = Identifier.parse("lobecorp:sweeper_leap");
+		var sweep = Identifier.parse("lobecorp:sweeper_sweep");
+		var reassemble = Identifier.parse("lobecorp:sweeper_reassemble");
+		var values = new AtomicReference<>(Map.of(leap, 42L));
+		when(mob.getExistingDataOrNull(CombatAttachments.SKILL_COOLDOWNS)).thenAnswer(call -> values.get());
+		doAnswer(call -> values.getAndSet(call.getArgument(1))).when(mob).setData(eq(CombatAttachments.SKILL_COOLDOWNS), anyMap());
+		when(mob.isAlive()).thenReturn(true);
+		when(mob.onGround()).thenReturn(true);
+		assertFalse(new SweeperLeap(mob).canUse());
+		verify(mob, never()).getTarget();
+		var navigation = mock(PathNavigation.class);
+		when(mob.getNavigation()).thenReturn(navigation);
+		var cleanup = new SweeperCleanup(mob);
+		cleanup.start();
+		when(mob.getEffect(Stun.EFFECT)).thenReturn(new MobEffectInstance(Stun.EFFECT, 10, 2));
+		assertFalse(cleanup.canUse());
+		cleanup.stop();
+		assertEquals(Map.of(leap, 42L, sweep, 15L, reassemble, 15L), values.get());
+		verify(navigation).stop();
 	}
 
 	@Test void leapChecksSizeIndependentlyOfDamageAndNeverRepeatsAContact() {
