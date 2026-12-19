@@ -152,5 +152,9 @@
   "station.containment.stopped": "Reservation or work invalidated.",
   "station.containment.enter": "Reserve within 6 blocks of the airlock. Enter and close the door within 30 seconds.",
   "station.containment.paused": "Paused • +%s / −%s of %s",
-  "station.containment.working": "Working • +%s / −%s of %s"
+  "station.containment.working": "Working • +%s / −%s of %s",
+  "commands.containment.challenge.empty": "No active challenges.",
+  "commands.containment.challenge.entry": "%s %s, active for %s ticks",
+  "commands.containment.encounter.stats": "%s active encounters.",
+  "commands.containment.horde.stats": "%s active hordes, including %s midnight cleanups."
 }

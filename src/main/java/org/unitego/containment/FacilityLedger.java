@@ -107,7 +107,7 @@ final class FacilityLedger extends SavedData {
 
 	static final Codec<FacilityLedger> CODEC = Codec.unboundedMap(UUIDUtil.STRING_CODEC, Account.CODEC)
 			.xmap(FacilityLedger::new, ledger -> ledger.accounts);
-	private static final SavedDataType<FacilityLedger> TYPE = new SavedDataType<>(
+	static final SavedDataType<FacilityLedger> TYPE = new SavedDataType<>(
 			Identifier.fromNamespaceAndPath(Containment.ID, "facilities"), () -> new FacilityLedger(Map.of()), CODEC);
 	private final Map<UUID, Account> accounts;
 

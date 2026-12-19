@@ -19,6 +19,8 @@ import org.unitego.seedoflight.api.containment.ChallengeRules;
 import org.unitego.seedoflight.api.containment.ChallengeRules.Mode;
 import org.unitego.seedoflight.api.horde.HordeWave;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +28,8 @@ import java.util.UUID;
 
 final class Challenges extends SavedData {
 	private static final UUID NIL = new UUID(0, 0);
+
+	record Active(UUID id, Mode mode, long elapsed) {}
 
 	record Run(UUID owner, UUID facility, long shift, Mode mode, ChallengeRoute route, ChallengeRules rules,
 	           long expires, long next, int spawned) {
@@ -42,8 +46,10 @@ final class Challenges extends SavedData {
 			if (spawned < 1 || spawned > rules.quota() * rules.multiplier()) return false;
 			if (expires < rules.duration() || next < rules.reinforceTicks()) return false;
 			long lastWave = next - rules.reinforceTicks();
-			return lastWave >= expires - rules.duration() && lastWave < expires && route.valid();
+			return lastWave >= startedAt() && lastWave < expires && route.valid();
 		}
+
+		private long startedAt() { return expires - rules.duration(); }
 
 		boolean active(FacilityLedger ledger, long now) {
 			if (now < next - rules.reinforceTicks() || now >= expires || ledger.intake(owner, facility) == null) return false;
@@ -55,12 +61,12 @@ final class Challenges extends SavedData {
 
 		HordeWave wave(UUID id) {
 			return new HordeWave(id, route.start().dimension().identifier(), route.start().pos(), route.via(), route.end(),
-					rules.width(), expires - rules.duration(), expires);
+					rules.width(), startedAt(), expires);
 		}
 	}
 
 	static final Codec<Challenges> CODEC = CompoundTag.CODEC.xmap(Challenges::load, Challenges::save);
-	private static final SavedDataType<Challenges> TYPE = new SavedDataType<>(Identifier.parse("containment:challenges"),
+	static final SavedDataType<Challenges> TYPE = new SavedDataType<>(Identifier.parse("containment:challenges"),
 			() -> new Challenges(Map.of()), CODEC);
 	private final Map<UUID, Run> runs;
 
@@ -92,6 +98,25 @@ final class Challenges extends SavedData {
 	}
 
 	Run run(UUID id) { return runs.get(id); }
+
+	static List<Active> active(MinecraftServer server) {
+		var level = server.overworld();
+		var storage = level.getDataStorage();
+		var state = storage.get(TYPE);
+		if (state == null || state.runs.isEmpty()) return List.of();
+		var ledger = storage.get(FacilityLedger.TYPE);
+		if (ledger == null) return List.of();
+		long now = level.getGameTime();
+		var result = new ArrayList<Active>();
+		state.runs.forEach((id, run) -> {
+			// 首名参与者生成期间已有临时记录，成功记账后才对外可见。
+			if (run.spawned > 0 && run.active(ledger, now)) {
+				result.add(new Active(id, run.mode, now - run.startedAt()));
+			}
+		});
+		result.sort(Comparator.comparing(Active::id));
+		return result;
+	}
 
 	static boolean archive(ServerPlayer player, BlockPos station, UUID facility, Mode mode) {
 		if (mode == Mode.ORDEAL || !player.isAlive() || player.isSpectator() || !station.closerToCenterThan(player.position(), 8)) return false;

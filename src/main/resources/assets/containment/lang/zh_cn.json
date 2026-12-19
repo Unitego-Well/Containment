@@ -152,5 +152,9 @@
   "station.containment.stopped": "预约或工作已失效。",
   "station.containment.enter": "在门外 6 格内预约，30 秒内入室关门后开始工作。",
   "station.containment.paused": "暂停中　正 %s　负 %s　共 %s",
-  "station.containment.working": "工作中　正 %s　负 %s　共 %s"
+  "station.containment.working": "工作中　正 %s　负 %s　共 %s",
+  "commands.containment.challenge.empty": "当前没有活动挑战。",
+  "commands.containment.challenge.entry": "%s %s，已进行 %s 刻",
+  "commands.containment.encounter.stats": "活动遭遇共 %s 个。",
+  "commands.containment.horde.stats": "活动浪潮共 %s 个，其中深夜清扫 %s 个。"
 }

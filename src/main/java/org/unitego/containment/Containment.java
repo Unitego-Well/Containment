@@ -34,6 +34,7 @@ public final class Containment {
 			NeoForge.EVENT_BUS.addListener(WildClaims::removed);
 			NeoForge.EVENT_BUS.addListener(IncidentBook::damage);
 			NeoForge.EVENT_BUS.addListener(IncidentBook::join);
+			NeoForge.EVENT_BUS.addListener(ChallengeCommands::register);
 			NeoForge.EVENT_BUS.addListener(Challenges::tick);
 			NeoForge.EVENT_BUS.addListener(Sweeper::drops);
 			NeoForge.EVENT_BUS.addListener(Sweeper::absorb);
