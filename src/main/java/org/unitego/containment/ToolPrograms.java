@@ -6,6 +6,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.NeoForge;
@@ -18,16 +19,14 @@ import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.ToolProgram.Mode;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 final class ToolPrograms extends RuleFiles<ToolProgram> {
 	static final ListenerKey<ToolPrograms> KEY = ListenerKey.create(Identifier.fromNamespaceAndPath(Containment.ID, "tool_programs"));
-	private record Lease(StationNode.Link core, UUID facility, long shift, long version, long start, ToolProgram rule,
-	                     BorrowedTool.Receipt receipt) {}
 	private final ItemResolver items;
-	private final Map<UUID, Lease> leases = new HashMap<>();
 	private Map<Identifier, Binding> effects = Map.of();
 	private Map<Identifier, ToolProgram> programs = Map.of();
 
@@ -53,50 +52,43 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 	}
 
 	boolean held(ServerPlayer actor, StationNode node) {
-		var lease = leases.get(actor.getUUID());
-		return lease != null && lease.core.equals(node.link()) && node.version() == lease.version;
+		var occupied = node.occupancy();
+		if (occupied == null || node.claim() == null) return false;
+		var ledger = FacilityLedger.get(actor.level().getServer());
+		var lease = ledger.toolLeases.get(occupied.specimen());
+		return lease != null && lease.matches(this, actor, node, occupied);
 	}
 
 	boolean validReceipt(ServerPlayer actor, ItemStack stack) {
-		var lease = leases.get(actor.getUUID());
-		return lease != null && lease.receipt != null && stack.is(FacilityBlocks.LOAN.get())
-				&& lease.receipt.equals(stack.get(FacilityBlocks.RECEIPT.get()));
-	}
-
-	private boolean checkReceipt(ServerPlayer actor, Lease lease, boolean remove) {
-		if (lease.receipt == null) return true;
-		boolean found = false;
-		var inventory = actor.getInventory();
-		for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
-			var stack = inventory.getItem(slot);
-			if (!validReceipt(actor, stack)) continue;
-			if (!remove) return true;
-			stack.setCount(0);
-			found = true;
-		}
-		if (found) inventory.setChanged();
-		return found;
+		if (!stack.is(FacilityBlocks.LOAN.get())) return false;
+		var receipt = stack.get(FacilityBlocks.RECEIPT.get());
+		if (receipt == null) return false;
+		var lease = FacilityLedger.get(actor.level().getServer()).toolLeases.get(receipt.specimen());
+		return lease != null && lease.owner.equals(actor.getUUID()) && receipt.equals(lease.receipt);
 	}
 
 	boolean use(ServerPlayer actor, StationNode node, boolean returning) {
 		var server = actor.level().getServer();
 		var owner = actor.getUUID();
 		var ledger = FacilityLedger.get(server);
-		if (!owner.equals(node.owner()) || node.claim() == null || !ledger.active(owner, node.facility())) return false;
 		var claim = node.claim();
+		var occupied = node.occupancy();
+		if (!actor.isAlive() || actor.isSpectator() || !owner.equals(node.owner()) || claim == null || occupied == null
+				|| !ledger.active(owner, node.facility()) || !occupied.equals(ledger.occupancy(node.facility(), occupied.core().unit()))) return false;
 		var rule = get(claim.species());
-		var lease = leases.get(owner);
+		var lease = ledger.toolLeases.get(occupied.specimen());
 		long now = server.overworld().getGameTime();
 		long shift = ledger.shiftRevision(node.facility());
-		if (rule == null || returning != (lease != null) || lease != null && (!held(actor, node) || lease.shift != shift
-				|| now <= lease.start || now - lease.start >= rule.duration())) return false;
+		if (rule == null || returning != (lease != null) || lease != null && (!lease.matches(this, actor, node, occupied)
+				|| lease.shift != shift || now <= lease.start || now - lease.start >= rule.duration())) return false;
 		var room = FacilityRoom.scan(actor.level(), node);
 		if (room == null || room.open() || rule.mode() == Mode.CHANNELLED && !room.inside(actor.blockPosition())) return false;
 		var subject = claim.inRoom(actor.level(), room);
-		if (subject == null) return false;
+		if (subject == null || !occupied.specimen().equals(SpecimenIntake.specimenId(subject))) return false;
 		var state = subject.getPersistentData();
 		if (state.getLongOr("containment:used", -1) == now) return false;
 		state.putLong("containment:used", now);
+		var binding = rule.effect().map(effects::get).orElse(null);
 		if (!returning && rule.mode() != Mode.INSTANT) {
 			BorrowedTool.Receipt receipt = null;
 			ItemStack borrowed = ItemStack.EMPTY;
@@ -106,71 +98,151 @@ final class ToolPrograms extends RuleFiles<ToolProgram> {
 				var item = items.resolve(FacilityBlocks.LOAN.getId());
 				if (slot < 0 || item.isEmpty()) return false;
 				long sequence = state.getLongOr("containment:loan", 0);
-				if (sequence == Long.MAX_VALUE) return false;
-				receipt = new BorrowedTool.Receipt(node.facility(), subject.getUUID(), sequence + 1);
+				if (sequence < 0 || sequence == Long.MAX_VALUE) return false;
+				receipt = new BorrowedTool.Receipt(node.facility(), occupied.specimen(), sequence + 1);
 				borrowed = new ItemStack(item.get());
 				borrowed.set(FacilityBlocks.RECEIPT.get(), receipt);
 			}
-			if (!invoke(rule, new Context(actor, node.facility(), subject, Phase.START, 0))) return false;
+			var next = new Lease(node, occupied, shift, now, rule, binding, receipt, room);
+			if (ledger.toolLeases.putIfAbsent(occupied.specimen(), next) != null) return false;
+			if (!invoke(binding, new Context(actor, node.facility(), subject, Phase.START, 0))
+					|| ledger.toolLeases.get(occupied.specimen()) != next || !actor.isAlive()
+					|| receipt != null && !actor.getInventory().getItem(slot).isEmpty()) {
+				next.retire(ledger, actor);
+				return false;
+			}
 			if (receipt != null) {
-				if (!actor.getInventory().getItem(slot).isEmpty()) return false;
 				state.putLong("containment:loan", receipt.version());
 				actor.getInventory().setItem(slot, borrowed);
 				actor.getInventory().setChanged();
 			}
-			leases.put(owner, new Lease(node.link(), node.facility(), shift, node.version(), now, rule, receipt));
 			return true;
 		}
-		if (returning) {
-			if (!checkReceipt(actor, lease, true)) return false;
-			leases.remove(owner);
-		}
-		if (!invoke(rule, new Context(actor, node.facility(), subject, Phase.FINISH, returning ? now - lease.start : 0))) return false;
+		if (returning && (!lease.checkReceipt(actor, false) || !lease.retire(ledger, actor))) return false;
+		if (!invoke(binding, new Context(actor, node.facility(), subject, Phase.FINISH, returning ? now - lease.start : 0))) return false;
 		if (rule.heal() > 0) actor.heal(rule.heal());
 		ledger.observe(owner, node.facility(), claim.species());
 		return true;
 	}
 
-	private boolean invoke(ToolProgram rule, Context context) {
+	private static boolean invoke(Binding binding, Context context) {
 		try {
-			return rule.effect().isEmpty() || effects.get(rule.effect().get()).effect().apply(context);
+			return binding == null || binding.effect().apply(context);
 		} catch (RuntimeException failure) {
-			LogUtils.getLogger().error("Tool effect failed for {} during {}", rule.effect(), context.phase(), failure);
+			LogUtils.getLogger().error("Tool effect failed for {} during {}", context.specimen().getUUID(), context.phase(), failure);
 			return false;
 		}
 	}
 
 	void tick(MinecraftServer server) {
-		if (leases.isEmpty()) return;
 		var ledger = FacilityLedger.get(server);
+		if (ledger.toolLeases.isEmpty()) return;
 		long now = server.overworld().getGameTime();
-		leases.entrySet().removeIf(entry -> {
-			var actor = server.getPlayerList().getPlayer(entry.getKey());
-			if (actor == null) return true;
-			var lease = entry.getValue();
-			if (maintain(ledger, now, actor, lease)) return false;
-			checkReceipt(actor, lease, true);
-			return true;
-		});
+		for (var lease : List.copyOf(ledger.toolLeases.values())) {
+			if (ledger.toolLeases.get(lease.occupied.specimen()) != lease) continue;
+			var actor = server.getPlayerList().getPlayer(lease.owner);
+			if (actor == null) ledger.toolLeases.remove(lease.occupied.specimen(), lease);
+			else if (!lease.maintain(this, ledger, actor, now)) lease.interrupt(this, ledger, actor, now);
+		}
 	}
 
-	private boolean maintain(FacilityLedger ledger, long now, ServerPlayer actor, Lease lease) {
-		var owner = actor.getUUID();
-		if (!actor.isAlive() || actor.isSpectator() || !ledger.active(owner, lease.facility)
-				|| lease.shift != ledger.shiftRevision(lease.facility) || !checkReceipt(actor, lease, false)) return false;
-		var node = lease.core.resolve(actor.level(), owner);
-		if (node == null || node.version() != lease.version || node.claim() == null) return false;
-		var subject = node.claim().live(actor.level());
-		if (subject == null) return false;
-		long elapsed = now - lease.start;
-		if (elapsed < 0 || elapsed >= lease.rule.duration()) {
-			invoke(lease.rule, new Context(actor, lease.facility, subject, Phase.EXPIRE, elapsed));
-			return false;
+	static void depart(LivingEntity entity) {
+		if (!(entity instanceof ServerPlayer actor)) return;
+		var server = actor.level().getServer();
+		var ledger = FacilityLedger.get(server);
+		long now = server.overworld().getGameTime();
+		for (var lease : List.copyOf(ledger.toolLeases.values())) {
+			if (lease.owner.equals(actor.getUUID())) lease.interrupt(current(server), ledger, actor, now);
 		}
-		if (lease.rule.mode() == Mode.CHANNELLED && elapsed % 10 == 0) {
-			var room = FacilityRoom.scan(actor.level(), node);
-			if (room == null || room.open() || !room.inside(actor.blockPosition()) || !room.inside(subject.blockPosition())) return false;
+	}
+
+	final class Lease {
+		private final UUID owner;
+		private final UUID facility;
+		private final RoomOccupancy occupied;
+		private final StationNode.Claim claim;
+		private final long shift;
+		private final long start;
+		private final ToolProgram rule;
+		private final Binding binding;
+		private final BorrowedTool.Receipt receipt;
+		private FacilityRoom room;
+
+		private Lease(StationNode node, RoomOccupancy occupied, long shift, long start, ToolProgram rule,
+		              Binding binding, BorrowedTool.Receipt receipt, FacilityRoom room) {
+			owner = node.owner();
+			facility = node.facility();
+			claim = node.claim();
+			this.occupied = occupied;
+			this.shift = shift;
+			this.start = start;
+			this.rule = rule;
+			this.binding = binding;
+			this.receipt = receipt;
+			this.room = rule.mode() == Mode.CHANNELLED ? room : null;
 		}
-		return invoke(lease.rule, new Context(actor, lease.facility, subject, Phase.TICK, elapsed));
+
+		private boolean matches(ToolPrograms current, ServerPlayer actor, StationNode node, RoomOccupancy entry) {
+			return ToolPrograms.this == current && rule == current.get(claim.species()) && owner.equals(actor.getUUID())
+					&& facility.equals(node.facility()) && claim.equals(node.claim()) && occupied.equals(entry);
+		}
+
+		private boolean checkReceipt(ServerPlayer actor, boolean remove) {
+			if (receipt == null) return true;
+			boolean found = false;
+			var inventory = actor.getInventory();
+			int size = remove ? Math.max(inventory.getContainerSize(), Inventory.INVENTORY_SIZE) : Inventory.INVENTORY_SIZE;
+			for (int slot = 0; slot < size; slot++) {
+				var stack = inventory.getItem(slot);
+				if (!stack.is(FacilityBlocks.LOAN.get()) || !receipt.equals(stack.get(FacilityBlocks.RECEIPT.get()))) continue;
+				if (!remove) return true;
+				stack.setCount(0);
+				found = true;
+			}
+			if (found) inventory.setChanged();
+			return found;
+		}
+
+		private LivingEntity subject(ServerPlayer actor) {
+			var subject = claim.live(actor.level());
+			return subject != null && occupied.specimen().equals(SpecimenIntake.specimenId(subject)) ? subject : null;
+		}
+
+		private boolean maintain(ToolPrograms current, FacilityLedger ledger, ServerPlayer actor, long now) {
+			long elapsed = now - start;
+			if (elapsed < 0 || elapsed >= rule.duration() || !actor.isAlive() || actor.isSpectator()
+					|| !ledger.active(owner, facility) || shift != ledger.shiftRevision(facility)
+					|| !occupied.equals(ledger.occupancy(facility, occupied.core().unit())) || !checkReceipt(actor, false)) return false;
+			var level = actor.level();
+			var node = occupied.core().resolve(level, owner);
+			if (node == null || !matches(current, actor, node, node.occupancy())) return false;
+			var subject = subject(actor);
+			if (subject == null) return false;
+			if (rule.mode() == Mode.CHANNELLED) {
+				if (!room.loaded(level)) return false;
+				if (room.doorsChanged(level) || elapsed % 10 == 0 && !room.unchanged(level)) room = FacilityRoom.scan(level, node);
+				if (room == null || room.open() || !room.inside(actor.blockPosition()) || !room.inside(subject.blockPosition())) return false;
+			}
+			return invoke(binding, new Context(actor, facility, subject, Phase.TICK, elapsed));
+		}
+
+		private boolean retire(FacilityLedger ledger, ServerPlayer actor) {
+			if (!ledger.toolLeases.remove(occupied.specimen(), this)) return false;
+			checkReceipt(actor, true);
+			if (binding != null && receipt != null && ledger.toolLeases.values().stream().noneMatch(other ->
+					owner.equals(other.owner) && rule.effect().equals(other.rule.effect()))) ToolEffects.release(actor, binding);
+			return true;
+		}
+
+		private void interrupt(ToolPrograms current, FacilityLedger ledger, ServerPlayer actor, long now) {
+			if (!retire(ledger, actor) || !actor.isAlive() || current.get(claim.species()) == null) return;
+			var subject = subject(actor);
+			long elapsed = now - start;
+			if (elapsed >= rule.duration() && binding != null) {
+				if (subject == null) ToolEffects.expireWithoutSpecimen(actor, binding);
+				else invoke(binding, new Context(actor, facility, subject, Phase.EXPIRE, elapsed));
+			}
+			if (actor.isAlive()) WorkRetaliation.hurt(actor.level(), actor, subject, rule.risk());
+		}
 	}
 }

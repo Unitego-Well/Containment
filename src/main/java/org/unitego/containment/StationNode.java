@@ -134,7 +134,7 @@ final class StationNode extends BlockEntity {
 		}
 	}
 
-	private RoomOccupancy occupancy() {
+	RoomOccupancy occupancy() {
 		if (version < 0 || unit.equals(Link.UNVERIFIED)) return null;
 		UUID entity;
 		if (claim != null) entity = claim.entity();

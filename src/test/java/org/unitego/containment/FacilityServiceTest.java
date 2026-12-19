@@ -25,7 +25,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSources;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -33,10 +35,13 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -72,6 +77,7 @@ import org.unitego.seedoflight.api.containment.FacilityRules;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.FacilityService.Assignment;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
+import org.unitego.seedoflight.api.containment.ToolProgram;
 import org.unitego.seedoflight.api.containment.WorkRisk;
 
 import java.io.ByteArrayInputStream;
@@ -692,6 +698,65 @@ class FacilityServiceTest {
 		}
 
 		@Test
+		void catalystsMatchTheToolRatingAndOnlySpendOnSuccessfulPlacement() {
+			reload(8);
+			var tools = ToolPrograms.current(server);
+			var rule = new ToolProgram(ToolProgram.Mode.BORROWED, 2400, 0, Optional.empty(), List.of(), true,
+					new WorkRisk(0, false, Map.of(WorkRisk.Channel.SPIRIT, 4F), 2));
+			tools.apply(Map.of(COW, rule), null, null);
+			core.ensureFacility(player, service);
+			var intake = FacilityLedger.get(server).intake(worker, core.facility());
+			var ticket = intake.issue(COW, -1);
+			var egg = stack(FacilityBlocks.EGG.get(), 1);
+			egg.set(FacilityBlocks.TOKEN.get(), ticket);
+			var copy = egg.copy();
+			when(player.getOffhandItem()).thenReturn(egg);
+			var use = mock(UseOnContext.class);
+			when(use.getLevel()).thenReturn(level);
+			when(use.getClickedPos()).thenReturn(core.getBlockPos());
+			when(use.getPlayer()).thenReturn(player);
+			var wrong = stack(FacilityBlocks.HE.get(), 1);
+			when(use.getItemInHand()).thenReturn(wrong);
+			try (var placement = mockStatic(SpecimenIntake.class)) {
+				assertEquals(InteractionResult.FAIL, FacilityBlocks.HE.get().useOn(use));
+				placement.verifyNoInteractions();
+			}
+			assertEquals(1, wrong.getCount());
+			var catalyst = stack(FacilityBlocks.TETH.get(), 2);
+			when(use.getItemInHand()).thenReturn(catalyst);
+			door(Direction.SOUTH, true);
+			assertEquals(InteractionResult.FAIL, FacilityBlocks.TETH.get().useOn(use));
+			assertEquals(ticket, intake.egg(ticket.specimen()));
+			assertEquals(1, egg.getCount());
+			assertEquals(2, catalyst.getCount());
+			door(Direction.SOUTH, false);
+			doReturn(List.of()).when(level).getEntitiesOfClass(eq(LivingEntity.class), any(), any());
+			when(level.enabledFeatures()).thenReturn(FeatureFlags.DEFAULT_FLAGS);
+			when(level.noCollision(any(Entity.class))).thenReturn(true);
+			when(level.addFreshEntity(any(Cow.class))).thenReturn(true);
+			try (var spawned = mockConstruction(Cow.class, (cow, context) -> {
+				doReturn(EntityType.COW).when(cow).getType();
+				when(cow.isAlive()).thenReturn(true);
+				when(cow.getUUID()).thenReturn(UUID.randomUUID());
+				when(cow.getPersistentData()).thenReturn(new CompoundTag());
+			})) {
+				assertEquals(InteractionResult.SUCCESS, FacilityBlocks.TETH.get().useOn(use));
+				assertTrue(egg.isEmpty());
+				assertEquals(1, catalyst.getCount());
+				assertNull(intake.egg(ticket.specimen()));
+				assertEquals(ticket.specimen(), core.occupancy().specimen());
+				var empty = place(FacilityBlocks.CORE.get(), new BlockPos(6, 1, 0));
+				bind(empty);
+				when(use.getClickedPos()).thenReturn(empty.getBlockPos());
+				when(player.getOffhandItem()).thenReturn(copy);
+				assertEquals(InteractionResult.FAIL, FacilityBlocks.TETH.get().useOn(use));
+				assertEquals(1, spawned.constructed().size());
+				assertEquals(1, copy.getCount());
+				assertEquals(1, catalyst.getCount());
+			}
+		}
+
+		@Test
 		void timedToolRequiresRoomOrValidLoanAndNoRewardAfterExpiry() {
 			reload(8);
 			var tools = ToolPrograms.current(server);
@@ -727,6 +792,182 @@ class FacilityServiceTest {
 			assertTrue(tools.use(player, core, true));
 			verify(player).heal(3F);
 			assertEquals(1, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+		}
+
+		@Test
+		void channelledExitRetaliatesImmediatelyAndOnlyExpiryExhaustsTheHolder() {
+			var tools = startTool("""
+					{"mode":"CHANNELLED","duration_ticks":400,"effect":"lobecorp:you_must_be_happy",
+					 "risk":{"retaliation":{"physics":6}}}
+					""");
+			move(OUTSIDE);
+			when(level.getGameTime()).thenReturn(1L);
+			tools.tick(server);
+			tools.tick(server);
+			verify(player).hurtServer(eq(level), any(), eq(6F));
+			verify(player, never()).addEffect(any(MobEffectInstance.class));
+			assertFalse(tools.held(player, core));
+			move(INSIDE);
+			assertTrue(tools.use(player, core, false));
+			when(level.getGameTime()).thenReturn(400L);
+			tools.tick(server);
+			assertTrue(tools.held(player, core));
+			when(level.getGameTime()).thenReturn(401L);
+			assertFalse(tools.use(player, core, true));
+			tools.tick(server);
+			tools.tick(server);
+			verify(player, times(2)).hurtServer(eq(level), any(), eq(6F));
+			verify(player).addEffect(argThat(effect -> effect.getDuration() == 200 && effect.getEffect().value() ==
+					BuiltInRegistries.MOB_EFFECT.getValue(Identifier.parse("lobecorp:happiness_exhaustion"))));
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+			assertTrue(tools.use(player, core, false));
+			when(level.getGameTime()).thenReturn(402L);
+			assertTrue(tools.use(player, core, true));
+			assertFalse(tools.use(player, core, true));
+			verify(player).addEffect(argThat(effect -> effect.getDuration() == 1200));
+			verify(player, times(2)).hurtServer(eq(level), any(), anyFloat());
+			assertEquals(1, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+		}
+
+		@Test
+		void borrowedAdjustmentExpiresOnceThroughTheSpiritChannel() {
+			var tools = startTool("""
+					{"mode":"BORROWED","duration_ticks":2400,"effect":"lobecorp:behavior_adjustment",
+					 "risk":{"rating":2,"retaliation":{"spirit":4}}}
+					""");
+			doReturn(EntityType.PLAYER).when(player).getType();
+			when(player.getAttribute(CombatAttributes.MAX_RATIONALITY)).thenReturn(mock(AttributeInstance.class));
+			when(player.getAttributeValue(CombatAttributes.MAX_RATIONALITY)).thenReturn(20D);
+			when(player.getAttributeValue(CombatAttributes.SPIRIT)).thenReturn(1D);
+			var receipt = slots[0].copy();
+			when(level.getGameTime()).thenReturn(2400L);
+			tools.tick(server);
+			ToolPrograms.depart(player);
+			assertEquals(16F, player.getPersistentData().getFloatOr("containment:rationality", -1));
+			assertTrue(slots[0].isEmpty());
+			assertFalse(tools.validReceipt(player, receipt));
+			verify(player).removeEffect(argThat(status -> status.value() ==
+					BuiltInRegistries.MOB_EFFECT.getValue(Identifier.parse("lobecorp:behavior_adjustment"))));
+			verify(player, never()).hurtServer(eq(level), any(), anyFloat());
+		}
+
+		@Test
+		void notebookTimeoutRetiresBeforeDamageCanReenterDeparture() {
+			var tools = startTool("""
+					{"mode":"BORROWED","duration_ticks":2400,"effect":"lobecorp:research_notes",
+					 "risk":{"rating":3,"retaliation":{"physics":8}}}
+					""");
+			doAnswer(call -> {
+				assertFalse(tools.held(player, core));
+				assertTrue(slots[0].isEmpty());
+				ToolPrograms.depart(player);
+				return true;
+			}).when(player).hurtServer(eq(level), any(), eq(8F));
+			when(level.getGameTime()).thenReturn(2400L);
+			tools.tick(server);
+			tools.tick(server);
+			verify(player).hurtServer(eq(level), any(), eq(8F));
+			verify(player.damageSources()).mobAttack(specimen);
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+		}
+
+		@Test
+		void sameEffectLoansAreIndependentAndStaleReceiptsCannotReplaceMissingOnes() {
+			var identity = UUID.randomUUID();
+			specimen.getPersistentData().store("containment:specimen", UUIDUtil.CODEC, identity);
+			var tools = startTool("""
+					{"mode":"BORROWED","duration_ticks":2400,"effect":"lobecorp:research_notes",
+					 "risk":{"retaliation":{"physics":8}}}
+					""");
+			var first = slots[0].get(FacilityBlocks.RECEIPT.get());
+			assertEquals(identity, first.specimen());
+			var saved = new CompoundTag();
+			saved.store("facility", UUIDUtil.CODEC, first.facility());
+			saved.store("specimen", UUIDUtil.CODEC, first.specimen());
+			saved.putLong("version", first.version());
+			var old = BorrowedTool.Receipt.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
+			assertTrue(old.loan().isEmpty());
+			var stale = slots[0].copy();
+			stale.set(FacilityBlocks.RECEIPT.get(), old);
+			assertFalse(tools.validReceipt(player, stale));
+			var room = FacilityRoom.scan(level, core);
+			var other = place(FacilityBlocks.CORE.get(), new BlockPos(6, 1, 0));
+			bind(other);
+			var second = mock(LivingEntity.class);
+			var entity = UUID.randomUUID();
+			doReturn(EntityType.COW).when(second).getType();
+			when(second.getUUID()).thenReturn(entity);
+			when(second.isAlive()).thenReturn(true);
+			when(second.getPersistentData()).thenReturn(new CompoundTag());
+			when(second.blockPosition()).thenReturn(INSIDE);
+			when(level.getEntity(entity)).thenReturn(second);
+			assertTrue(other.assign(second, service, 0));
+			when(inventory.getFreeSlot()).thenReturn(1);
+			try (var rooms = mockStatic(FacilityRoom.class)) {
+				rooms.when(() -> FacilityRoom.scan(level, other)).thenReturn(room);
+				rooms.when(() -> FacilityRoom.scan(level, core)).thenReturn(room);
+				assertTrue(tools.use(player, other, false));
+				assertTrue(tools.held(player, core));
+				assertTrue(tools.held(player, other));
+				slots[2] = slots[0].copy();
+				when(level.getGameTime()).thenReturn(1L);
+				assertTrue(tools.use(player, core, true));
+				assertTrue(slots[0].isEmpty());
+				assertTrue(slots[2].isEmpty());
+				assertTrue(tools.validReceipt(player, slots[1]));
+				verify(player, never()).removeEffect(any());
+				slots[1] = stale;
+				tools.tick(server);
+				assertFalse(tools.held(player, other));
+				verify(player).removeEffect(any());
+				verify(player).hurtServer(eq(level), any(), eq(8F));
+				assertEquals(1, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+			}
+		}
+
+		@Test
+		void missingSubjectStillRetiresTheOriginalRiskWithoutAwardingObservation() {
+			var tools = startTool("""
+					{"mode":"BORROWED","duration_ticks":100,"heal":3,"risk":{"retaliation":{"physics":5}}}
+					""");
+			var id = specimen.getUUID();
+			when(level.getEntity(id)).thenReturn(null);
+			tools.tick(server);
+			tools.tick(server);
+			assertTrue(slots[0].isEmpty());
+			verify(player.damageSources()).generic();
+			verify(player).hurtServer(eq(level), any(), eq(5F));
+			verify(player, never()).heal(anyFloat());
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+		}
+
+		@Test
+		void removingTheToolDefinitionCleansTheReceiptAndEffectWithoutApplyingObsoleteDamage() {
+			var previous = startTool("""
+					{"mode":"BORROWED","duration_ticks":100,"effect":"lobecorp:research_notes",
+					 "risk":{"retaliation":{"physics":5}}}
+					""");
+			reload(8);
+			ToolPrograms.current(server).tick(server);
+			assertFalse(previous.held(player, core));
+			assertTrue(slots[0].isEmpty());
+			verify(player).removeEffect(any());
+			verify(player, never()).hurtServer(eq(level), any(), anyFloat());
+			assertEquals(0, service.progress(player, core.facility(), COW).orElseThrow().researchPoints());
+		}
+
+		private ToolPrograms startTool(String json) {
+			reload(8);
+			var tools = ToolPrograms.current(server);
+			var data = pack("containment/tool_programs", COW, json);
+			tools.apply(tools.prepare(data, null), data, null);
+			click(choice(core, 0));
+			assertTrue(service.beginShift(player, core.facility(), 4));
+			move(INSIDE);
+			when(player.damageSources()).thenReturn(mock(DamageSources.class));
+			when(player.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
+			assertTrue(tools.use(player, core, false));
+			return tools;
 		}
 
 		@Test

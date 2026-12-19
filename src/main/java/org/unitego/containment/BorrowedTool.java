@@ -10,15 +10,21 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.Optional;
 import java.util.UUID;
 
 final class BorrowedTool extends Item {
-	record Receipt(UUID facility, UUID specimen, long version) {
+	record Receipt(UUID facility, UUID specimen, long version, Optional<UUID> loan) {
 		static final Codec<Receipt> CODEC = RecordCodecBuilder.create(fields -> fields.group(
 				UUIDUtil.CODEC.fieldOf("facility").forGetter(Receipt::facility),
 				UUIDUtil.CODEC.fieldOf("specimen").forGetter(Receipt::specimen),
-				Codec.LONG.fieldOf("version").forGetter(Receipt::version)
+				Codec.LONG.fieldOf("version").forGetter(Receipt::version),
+				UUIDUtil.CODEC.optionalFieldOf("loan").forGetter(Receipt::loan)
 		).apply(fields, Receipt::new));
+
+		Receipt(UUID facility, UUID specimen, long version) {
+			this(facility, specimen, version, Optional.of(UUID.randomUUID()));
+		}
 	}
 	BorrowedTool(Properties properties) { super(properties.stacksTo(1)); }
 

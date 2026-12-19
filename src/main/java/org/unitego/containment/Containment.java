@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.ModList;
@@ -7,6 +8,8 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.AddServerReloadListenersEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import org.unitego.containment.conductor.ConductorOrders;
 import org.unitego.seedoflight.api.containment.FacilityService;
 import org.unitego.seedoflight.api.containment.QueryBlueprintsEvent;
@@ -23,6 +26,11 @@ public final class Containment {
 			Backstreets.init(bus);
 			ToolEffects.init(bus);
 			NeoForge.EVENT_BUS.addListener(ToolEffects::register);
+			NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> ToolPrograms.depart(event.getEntity()));
+			NeoForge.EVENT_BUS.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> ToolPrograms.depart(event.getEntity()));
+			NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, (LivingDeathEvent event) -> {
+				if (!event.isCanceled()) ToolPrograms.depart(event.getEntity());
+			});
 			bus.addListener(WorkCue::register);
 			bus.addListener(ConductorPanel::register);
 			NeoForge.EVENT_BUS.addListener(ConductorPanel::click);

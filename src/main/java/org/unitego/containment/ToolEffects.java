@@ -4,6 +4,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -19,6 +20,7 @@ import org.unitego.seedoflight.api.combat.CombatAttributes;
 import org.unitego.seedoflight.api.virtue.Virtues;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent;
+import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Binding;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Context;
 import org.unitego.seedoflight.api.containment.GatherToolProgramsEvent.Phase;
 import org.unitego.seedoflight.api.containment.ToolProgram.Mode;
@@ -63,19 +65,36 @@ final class ToolEffects {
 		event.effect(id("old_faith_and_promise"), Mode.INSTANT, ToolEffects::reinforce);
 		event.effect(id("backward_clock"), Mode.INSTANT, ToolEffects::rewind);
 		event.effect(id("we_can_change_anything"), Mode.CHANNELLED, ToolEffects::convert);
-		event.effect(id("you_must_be_happy"), Mode.CHANNELLED, context -> {
-			if (context.phase() == Phase.FINISH) context.actor().addEffect(new MobEffectInstance(HAPPY, 1200));
-			if (context.phase() == Phase.EXPIRE) context.actor().addEffect(new MobEffectInstance(EXHAUSTION, 200));
-			return true;
-		});
-		event.effect(id("research_notes"), Mode.BORROWED, context -> maintain(context, NOTES));
-		event.effect(id("behavior_adjustment"), Mode.BORROWED, context -> maintain(context, ADJUSTMENT));
+		event.effect(id("you_must_be_happy"), Mode.CHANNELLED, HAPPINESS);
+		event.effect(NOTES.getId(), Mode.BORROWED, new BorrowedEffect(NOTES));
+		event.effect(ADJUSTMENT.getId(), Mode.BORROWED, new BorrowedEffect(ADJUSTMENT));
 	}
 
-	private static boolean maintain(Context context, DeferredHolder<MobEffect, MobEffect> effect) {
-		if (context.phase() == Phase.FINISH || context.phase() == Phase.EXPIRE) context.actor().removeEffect(effect);
-		else if (context.elapsed() % 10 == 0) context.actor().addEffect(new MobEffectInstance(effect, 12, 0, false, false));
+	private static final GatherToolProgramsEvent.Effect HAPPINESS = context -> {
+		if (context.phase() == Phase.FINISH) context.actor().addEffect(new MobEffectInstance(HAPPY, 1200));
+		if (context.phase() == Phase.EXPIRE) exhaust(context.actor());
 		return true;
+	};
+
+	private static void exhaust(ServerPlayer actor) {
+		actor.addEffect(new MobEffectInstance(EXHAUSTION, 200));
+	}
+
+	static void expireWithoutSpecimen(ServerPlayer actor, Binding binding) {
+		if (binding.effect() == HAPPINESS) exhaust(actor);
+	}
+
+	private record BorrowedEffect(DeferredHolder<MobEffect, MobEffect> status) implements GatherToolProgramsEvent.Effect {
+		@Override public boolean apply(Context context) {
+			if ((context.phase() == Phase.START || context.phase() == Phase.TICK) && context.elapsed() % 10 == 0) {
+				context.actor().addEffect(new MobEffectInstance(status, 12, 0, false, false));
+			}
+			return true;
+		}
+	}
+
+	static void release(ServerPlayer actor, Binding binding) {
+		if (binding.effect() instanceof BorrowedEffect borrowed) actor.removeEffect(borrowed.status());
 	}
 
 	private static boolean rotate(Context context) {

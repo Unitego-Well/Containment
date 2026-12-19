@@ -110,6 +110,8 @@ final class FacilityLedger extends SavedData {
 	static final SavedDataType<FacilityLedger> TYPE = new SavedDataType<>(
 			Identifier.fromNamespaceAndPath(Containment.ID, "facilities"), () -> new FacilityLedger(Map.of()), CODEC);
 	private final Map<UUID, Account> accounts;
+	// Live loans survive replacement of the resource listeners until the next server tick retires them.
+	final Map<UUID, ToolPrograms.Lease> toolLeases = new HashMap<>();
 
 	private FacilityLedger(Map<UUID, Account> accounts) { this.accounts = new HashMap<>(accounts); }
 	FacilityLedger() { this(Map.of()); }

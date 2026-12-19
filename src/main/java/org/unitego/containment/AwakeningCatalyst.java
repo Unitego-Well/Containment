@@ -6,6 +6,8 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import org.unitego.seedoflight.api.containment.FacilityService;
+import org.unitego.seedoflight.api.containment.ToolProgram;
+import org.unitego.seedoflight.api.containment.WorkProgram;
 
 final class AwakeningCatalyst extends Item {
 	private final int rating;
@@ -23,8 +25,9 @@ final class AwakeningCatalyst extends Item {
 		var egg = stack.get(FacilityBlocks.TOKEN.get());
 		if (egg == null) return InteractionResult.FAIL;
 		var service = FacilityService.find(actor.level().getServer()).orElseThrow();
-		if (service.program(egg.species()).filter(program -> program.risk().rating() == rating).isEmpty()
-				|| !SpecimenIntake.place(actor, node, stack)) return InteractionResult.FAIL;
+		var risk = service.program(egg.species()).map(WorkProgram::risk)
+				.or(() -> service.tool(egg.species()).map(ToolProgram::risk));
+		if (risk.isEmpty() || risk.get().rating() != rating || !SpecimenIntake.place(actor, node, stack)) return InteractionResult.FAIL;
 		if (!actor.isCreative()) context.getItemInHand().shrink(1);
 		return InteractionResult.SUCCESS;
 	}

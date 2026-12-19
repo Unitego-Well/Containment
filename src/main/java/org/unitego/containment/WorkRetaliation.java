@@ -3,6 +3,7 @@ package org.unitego.containment;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.neoforged.neoforge.common.NeoForge;
+import org.jspecify.annotations.Nullable;
 import org.unitego.seedoflight.api.combat.CombatResources;
 import org.unitego.seedoflight.api.combat.CombatShields;
 import org.unitego.seedoflight.api.containment.FacilityService.SiteStatus;
@@ -27,8 +28,11 @@ final class WorkRetaliation {
 		return worker.isAlive() && !job.retired() && site.validate(worker, assignment.unit(), assignment.claimVersion()) == SiteStatus.ACTIVE;
 	}
 
-	private static void hurt(ServerLevel level, LivingEntity worker, LivingEntity subject, WorkRisk risk) {
+	static void hurt(ServerLevel level, LivingEntity worker, @Nullable LivingEntity subject, WorkRisk risk) {
+		if (risk.retaliation().isEmpty()) return;
 		float total = CombatResources.resolve(worker, subject, risk.retaliation());
-		if (total > 0) CombatShields.hurtResolved(level, worker, worker.damageSources().mobAttack(subject), total);
+		if (total <= 0) return;
+		var source = subject == null ? worker.damageSources().generic() : worker.damageSources().mobAttack(subject);
+		CombatShields.hurtResolved(level, worker, source, total);
 	}
 }
