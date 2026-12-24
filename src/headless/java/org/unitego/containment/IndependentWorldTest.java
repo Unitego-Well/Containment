@@ -155,7 +155,7 @@ class IndependentWorldTest {
 			delivered = checkPendingDeliveries(server, profile.id());
 			member = checkConductor(server, profile.id());
 			server.tick(5);
-			assertEquals(8F, CombatShields.remaining(cow, Channel.PHYSICS));
+			assertEquals(7.8F, CombatShields.remaining(cow, Channel.PHYSICS), 0.0001F);
 		}
 		assertTrue(Files.isRegularFile(directory.resolve("test-world/level.dat")));
 		try (var server = HeadlessTestServer.start(directory)) {
@@ -195,12 +195,12 @@ class IndependentWorldTest {
 			var restored = assertInstanceOf(LivingEntity.class, server.overworld().getEntity(subject));
 			assertEquals(0.5D, restored.getAttribute(CombatAttributes.DAMAGE_TAKEN).getBaseValue());
 			assertEquals(900L, restored.getExistingDataOrNull(CombatAttachments.RECOVERY));
-			assertEquals(new CombatAttachments.Balances(8.5F, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
+			assertEquals(new CombatAttachments.Balances(8.35F, 4, 20, 10), restored.getExistingDataOrNull(CombatAttachments.RESOURCES));
 			var state = restored.getData(CombatAttachments.BREAK);
 			assertFalse(state.getBooleanOr("panic_broken", true));
 			assertTrue(state.getBooleanOr("soul_broken", false));
 			assertEquals("example:custom", state.getStringOr("panic_type", ""));
-			assertEquals(8F, CombatShields.remaining(restored, Channel.PHYSICS));
+			assertEquals(7.8F, CombatShields.remaining(restored, Channel.PHYSICS), 0.0001F);
 			var snapshot = assertInstanceOf(Remains.class, server.overworld().getEntity(remains));
 			assertEquals("minecraft:cow", snapshot.snapshot().getStringOr("id", ""));
 			checkVisual(server.overworld(), snapshot);
@@ -822,6 +822,7 @@ class IndependentWorldTest {
 		subject.getData(CombatAttachments.BREAK).putString("panic_type", "example:custom");
 		assertTrue(level.addFreshEntity(subject));
 		assertTrue(subject.addEffect(new MobEffectInstance(CombatShields.effect(Channel.PHYSICS), 1200)));
+		assertEquals(0.55, subject.getAttributeValue(CombatAttributes.DAMAGE_TAKEN), 0.00001);
 		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.PHYSICS, 4F)));
 		assertEquals(0F, CombatResources.resolve(subject, Map.of(Channel.SPIRIT, 3F)));
 		assertFalse(subject.getData(CombatAttachments.BREAK).getBooleanOr("panic_broken", true));

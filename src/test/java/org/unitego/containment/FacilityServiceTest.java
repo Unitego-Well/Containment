@@ -425,6 +425,7 @@ class FacilityServiceTest {
 		@BeforeEach
 		void room() {
 			reload(8, COW);
+			when(player.damageSources()).thenReturn(mock(DamageSources.class, RETURNS_MOCKS));
 			when(level.getRandom()).thenReturn(RandomSource.create(0));
 			when(level.isLoaded(any(BlockPos.class))).thenReturn(true);
 			when(level.getBlockState(any())).thenAnswer(call -> blocks.getOrDefault(call.getArgument(0), Blocks.STONE.defaultBlockState()));
@@ -1143,7 +1144,7 @@ class FacilityServiceTest {
 			click(choice(core, 0));
 			assertTrue(service.beginShift(player, core.facility(), 4));
 			move(INSIDE);
-			when(player.damageSources()).thenReturn(mock(DamageSources.class));
+			when(player.damageSources()).thenReturn(mock(DamageSources.class, RETURNS_MOCKS));
 			when(player.getAttributeValue(CombatAttributes.PHYSICAL)).thenReturn(1D);
 			assertTrue(tools.use(player, core, false));
 			return tools;

@@ -103,7 +103,12 @@ class EmployeeDutyTest {
 			assertFalse(employee.serves(profile.id(), UUID.randomUUID()));
 			assertTrue(ConductorPanel.permitted(owner, employee));
 			assertFalse(ConductorPanel.permitted(other, employee));
-			if (equipped) recoverSuit(server, employee, owner, other);
+			if (equipped) {
+				recoverSuit(server, employee, owner, other);
+			}
+			// GroundPathNavigation needs a physics tick after reload, including without equipment.
+			server.tick(2);
+			assertTrue(employee.onGround());
 			var core = assertInstanceOf(StationNode.class, owner.level().getBlockEntity(CORE));
 			assertEquals(facility, core.facility());
 			checkDispatch(server, core, employee, owner, other);
