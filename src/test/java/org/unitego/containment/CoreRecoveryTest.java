@@ -552,6 +552,7 @@ class CoreRecoveryTest {
 		core.onLoad();
 		assertTrue(core.recovering());
 		assertEquals(43, core.version());
+		assertEquals(core.occupancy(), current());
 		var pending = core.saveWithoutMetadata(RegistryAccess.EMPTY).read("recovery", LegacyFacilities.Recovery.CODEC).orElseThrow();
 		assertEquals(new LegacyFacilities.Recovery(specimen, SPECIES, Optional.empty(), 730), pending);
 		var interior = POS.above();
@@ -583,7 +584,7 @@ class CoreRecoveryTest {
 		}
 		assertFalse(core.recovering());
 		assertEquals(new StationNode.Claim(specimen, SPECIES), core.claim());
-		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 44, false), current());
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 44, false, Optional.of(SPECIES)), current());
 	}
 
 	@Test void aReplacedCoreReturnsOneUnboundEggAtTheDeathSiteAndRetriesOnlyTheEgg() {
@@ -665,7 +666,7 @@ class CoreRecoveryTest {
 		assertSingleShard();
 		verify(other, never()).addFreshEntity(any());
 		assertTrue(ledger.active(owner, facility));
-		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 43, false), current());
+		assertEquals(new RoomOccupancy(room.core(), specimen, specimen, 43, false, Optional.of(SPECIES)), current());
 		when(world.isLoaded(POS)).thenReturn(false);
 		remove();
 		assertEquals(44, intake().egg(specimen).version());

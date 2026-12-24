@@ -35,9 +35,12 @@ import net.neoforged.neoforge.event.entity.living.MobSpawnEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 import org.unitego.containment.WarpAnchor.Destination;
 import org.unitego.containment.WarpAnchor.Location;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
@@ -64,6 +67,7 @@ class BackstreetsTest {
 	private ItemStack using = ItemStack.EMPTY;
 	private InteractionHand hand = MAIN_HAND;
 	private Vec3 position = HOME;
+	private MockedStatic<PacketDistributor> packets;
 
 	private static ItemStack stack(Item item, int count) {
 		return new ItemStack(Holder.direct(item, DataComponentMap.EMPTY), count);
@@ -75,7 +79,12 @@ class BackstreetsTest {
 		when(actor.removeData(Backstreets.USING)).thenAnswer(call -> attachments.removeData(Backstreets.USING));
 	}
 
+	@AfterEach void releasePackets() {
+		packets.close();
+	}
+
 	@BeforeEach void setup() {
+		packets = mockStatic(PacketDistributor.class);
 		WarpAnchor.EMPTY.write(held);
 		when(level.getServer()).thenReturn(server);
 		when(server.getLevel(Level.OVERWORLD)).thenReturn(level);

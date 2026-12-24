@@ -12,6 +12,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerResources;
@@ -64,6 +65,8 @@ import net.neoforged.neoforge.event.entity.player.CustomClickActionEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -410,6 +413,14 @@ class FacilityServiceTest {
 		private StationNode console;
 		private StationNode bench;
 		private MultiActionDialog panel;
+
+		@BeforeAll static void bindTestComponents() {
+			FacilityBlocks.EGG.get().builtInRegistryHolder().bindComponents(COMPONENTS);
+		}
+
+		@AfterAll static void releaseTestComponents() {
+			FacilityBlocks.EGG.get().builtInRegistryHolder().bindComponents(null);
+		}
 
 		@BeforeEach
 		void room() {
@@ -799,6 +810,18 @@ class FacilityServiceTest {
 			var challenges = new Challenges(Map.of());
 			var started = new AtomicReference<UUID>();
 			var participant = mock(Sweeper.class);
+			var member = UUID.randomUUID();
+			when(player.isAttackable()).thenReturn(true);
+			when(player.attackable()).thenReturn(true);
+			when(player.getMaxHealth()).thenReturn(20F);
+			when(player.position()).thenReturn(Vec3.atCenterOf(core.getBlockPos()));
+			when(level.getEntitiesOfClass(eq(LivingEntity.class), any(AABB.class))).thenReturn(List.of(player));
+			when(level.getEntity(member)).thenReturn(participant);
+			when(participant.getUUID()).thenReturn(member);
+			when(participant.isAlive()).thenReturn(true);
+			when(participant.challenge()).thenAnswer(call -> started.get());
+			when(participant.bindTarget(player, Mode.ORDEAL)).thenReturn(true);
+			when(participant.challengeTarget()).thenReturn(worker);
 			try (var config = new ServerConfigScope(); var spawns = mockStatic(Sweeper.class)) {
 				spawns.when(() -> Sweeper.spawn(eq(level), any(UUID.class), any(Challenges.Run.class), any(LivingEntity.class), eq(0))).thenAnswer(call -> {
 					started.set(call.getArgument(1));
@@ -2251,6 +2274,8 @@ class FacilityServiceTest {
 		var burst = Identifier.parse("lobecorp:fruit_self_destruct");
 		var attack = Identifier.parse("lobecorp:fruit_attack");
 		var navigation = mock(PathNavigation.class);
+		var synced = mock(SynchedEntityData.class);
+		when(fruit.getEntityData()).thenReturn(synced);
 		when(fruit.getNavigation()).thenReturn(navigation);
 		when(fruit.level()).thenReturn(level);
 		when(fruit.isAlive()).thenReturn(true);

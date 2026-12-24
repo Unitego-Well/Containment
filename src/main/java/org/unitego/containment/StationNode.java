@@ -166,10 +166,15 @@ final class StationNode extends BlockEntity {
 			} else if (!ledger.restoreRoom(owner, facility, entry)) {
 				clearOccupant();
 			}
-		} else if (!known.matches(entry) && !applyRecall(ledger)) {
-
-			clearOccupant();
-		} else if (!known.equals(entry)) {
+			return;
+		}
+		if (!known.matches(entry)) {
+			if (!applyRecall(ledger)) {
+				clearOccupant();
+			}
+			return;
+		}
+		if (!known.equals(entry)) {
 			ledger.occupy(facility, entry);
 		}
 	}
@@ -283,18 +288,15 @@ final class StationNode extends BlockEntity {
 		if (!WildClaims.releaseForCapture(world, specimen, facility)) return false;
 		ledger.occupy(facility, next);
 		specimenId = identity;
-		if (breach != null) ledger.suppress(facility, specimen.getUUID(), FacilitySettings.get(server).incidents().birdResearch());
-		else if (tag.getBooleanOr("containment:breached", false)) {
-			var issuer = tag.read("containment:issuer", UUIDUtil.CODEC).orElse(null);
-			if (issuer != null) FacilityLedger.get(world.getServer()).suppress(issuer, specimen.getUUID(), FacilitySettings.get(world.getServer()).incidents().birdResearch());
+		if (breach != null) {
+			ledger.suppress(facility, specimen.getUUID(), FacilitySettings.get(server).incidents().birdResearch());
 		}
 		claim = new Claim(specimen.getUUID(), species);
 
 		specimen.getPersistentData().remove("containment:breached");
 		specimen.getPersistentData().store("containment:core", Link.CODEC, link());
 		tag.store("containment:specimen", UUIDUtil.CODEC, specimenId);
-		if (facility != null) specimen.getPersistentData().store("containment:issuer", UUIDUtil.CODEC, facility);
-		else specimen.getPersistentData().remove("containment:issuer");
+		tag.store("containment:issuer", UUIDUtil.CODEC, facility);
 		var risk = service.program(claim.species()).map(program -> program.risk()).orElse(WorkRisk.NONE);
 		counter = risk.counter();
 		alarm = false;

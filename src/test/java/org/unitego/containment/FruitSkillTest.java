@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -58,6 +59,8 @@ class FruitSkillTest {
 		resolver.when(() -> CombatRelations.get(server)).thenReturn(relations);
 		when(level.getServer()).thenReturn(server);
 		when(level.getGameTime()).thenReturn(10L);
+		var synced = mock(SynchedEntityData.class);
+		when(fruit.getEntityData()).thenReturn(synced);
 		when(fruit.getUUID()).thenReturn(UUID.randomUUID());
 		when(fruit.level()).thenReturn(level);
 		doReturn(Violet.FRUIT.get()).when(fruit).getType();
@@ -188,6 +191,8 @@ class FruitSkillTest {
 		when(fruit.getDeltaMovement()).thenReturn(new Vec3(1, -0.25, 2));
 		when(fruit.distanceToSqr(target)).thenReturn(100D);
 		var space = mock(VirtualSpace.class);
+		var node = mock(VirtualSpace.Node.class);
+		when(space.spawn(any(), eq(160), any(), any())).thenReturn(node);
 		try (var shots = mockStatic(VirtualSpace.class)) {
 			shots.when(() -> VirtualSpace.of(level)).thenReturn(space);
 			assertTrue(fruit.commandSkill(BARRAGE, target));
@@ -200,6 +205,7 @@ class FruitSkillTest {
 			advance(1);
 			verify(fruit).getLookAngle();
 			verify(space, times(5)).spawn(any(), eq(160), any(), any());
+			verify(node, times(5)).track(Identifier.parse("lobecorp:fruit_bullet"), 96);
 			verify(navigation, times(42)).stop();
 			verify(fruit, times(42)).setDeltaMovement(0, -0.25, 0);
 			assertEquals(Map.of(BARRAGE, 100L), cooldowns.get());

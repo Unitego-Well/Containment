@@ -20,7 +20,7 @@ final class ServerConfigScope implements AutoCloseable {
 		if (temporary) {
 			var data = CommentedConfig.inMemory();
 			spec.correct(data);
-			var loaded = mock(IConfigSpec.ILoadedConfig.class);
+			var loaded = mock(IConfigSpec.ILoadedConfig.class.getPermittedSubclasses()[0].asSubclass(IConfigSpec.ILoadedConfig.class));
 			when(loaded.config()).thenReturn(data);
 			spec.acceptConfig(loaded);
 		}
