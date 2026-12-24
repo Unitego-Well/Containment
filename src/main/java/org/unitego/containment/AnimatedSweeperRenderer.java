@@ -19,7 +19,8 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import org.unitego.seedoflight.api.client.GeoAssets;
 
-final class AnimatedSweeperRenderer extends GeoReplacedEntityRenderer<AnimatedSweeperRenderer.Visual, PathfinderMob, LivingEntityRenderState> {
+class AnimatedSweeperRenderer<R extends LivingEntityRenderState & GeoRenderState>
+		extends GeoReplacedEntityRenderer<AnimatedSweeperRenderer.Visual, PathfinderMob, R> {
 	private static final Identifier MODEL = Identifier.parse("lobecorp:entity/sweeper_a");
 	private static final Identifier FRUIT_MODEL = Identifier.parse("lobecorp:entity/fruit_of_understanding");
 	private static final Identifier SHRINE_MODEL = Identifier.parse("lobecorp:entity/grant_us_love");
@@ -28,24 +29,24 @@ final class AnimatedSweeperRenderer extends GeoReplacedEntityRenderer<AnimatedSw
 	private static final DataTicket<Integer> VIOLET_ACTION = DataTicket.create("containment:violet_action", Integer.class);
 
 	static void register(EntityRenderersEvent.RegisterRenderers event) {
-		event.registerEntityRenderer(Sweeper.TYPE.get(), context -> new AnimatedSweeperRenderer(context, MODEL, "move"));
-		event.registerEntityRenderer(Violet.FRUIT.get(), context -> new AnimatedSweeperRenderer(context, FRUIT_MODEL, "walk"));
-		event.registerEntityRenderer(Violet.SHRINE.get(), context -> new AnimatedSweeperRenderer(context, SHRINE_MODEL, null));
+		event.registerEntityRenderer(Sweeper.TYPE.get(), context -> new AnimatedSweeperRenderer<>(context, MODEL, "move"));
+		event.registerEntityRenderer(Violet.FRUIT.get(), context -> new AnimatedSweeperRenderer<>(context, FRUIT_MODEL, "walk"));
+		event.registerEntityRenderer(Violet.SHRINE.get(), context -> new AnimatedSweeperRenderer<>(context, SHRINE_MODEL, null));
 		FruitBulletRenderer.register();
 	}
 
 	private AnimatedSweeperRenderer(EntityRendererProvider.Context context, Identifier model, String movement) {
 		super(context, new GeoAssets<Visual>(model), new Visual(movement, MODEL.equals(model), FRUIT_MODEL.equals(model)));
-		withRenderLayer(renderer -> new AutoGlowingGeoLayer(renderer));
+		withRenderLayer(renderer -> new AutoGlowingGeoLayer<>(renderer));
 	}
 
-	@Override public void addRenderData(Visual visual, PathfinderMob entity, LivingEntityRenderState state, float partialTick) {
+	@Override public void addRenderData(Visual visual, PathfinderMob entity, R state, float partialTick) {
 		if (entity instanceof Sweeper sweeper) {
-			((GeoRenderState) state).addGeckolibData(ATTACK_STAGE, sweeper.attackStage());
-			((GeoRenderState) state).addGeckolibData(SWEEPER_ACTION, sweeper.action());
+			state.addGeckolibData(ATTACK_STAGE, sweeper.attackStage());
+			state.addGeckolibData(SWEEPER_ACTION, sweeper.action());
 		}
 		if (entity instanceof Violet violet) {
-			((GeoRenderState) state).addGeckolibData(VIOLET_ACTION, violet.action());
+			state.addGeckolibData(VIOLET_ACTION, violet.action());
 		}
 	}
 
