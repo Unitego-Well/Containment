@@ -1,5 +1,6 @@
 package org.unitego.containment;
 
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
@@ -43,6 +44,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.unitego.containment.WarpAnchor.Destination;
 import org.unitego.containment.WarpAnchor.Location;
+import org.unitego.containment.WarpAnchorRift.Phase;
+import org.unitego.seedoflight.api.client.WorldEffects;
 import org.unitego.seedoflight.api.combat.EquipmentComponents;
 
 import java.util.ArrayList;
@@ -132,6 +135,35 @@ class BackstreetsTest {
 	private void fixed() {
 		held = stack(Backstreets.FIXED.get(), 1);
 		WarpAnchor.fixed(Backstreets.MIDNIGHT).write(held);
+	}
+
+	@Test void riftReleaseUsesServerOpennessAndIgnoresOlderGenerations() {
+		var id = UUID.randomUUID();
+		var first = mock(WorldEffects.Playback.class);
+		var second = mock(WorldEffects.Playback.class);
+		var third = mock(WorldEffects.Playback.class);
+		try (var effects = mockStatic(WorldEffects.class)) {
+			effects.when(() -> WorldEffects.start(any(), any(), anyInt())).thenReturn(first, second, third);
+			when(level.getGameTime()).thenReturn(45L);
+			var open = new WarpAnchorRift(Level.OVERWORLD, id, HOME, Phase.OPEN, 10, 1);
+			WarpAnchorRiftClient.receive(level, open);
+			WarpAnchorRiftClient.receive(level, open);
+			var cancel = new WarpAnchorRift(Level.OVERWORLD, id, HOME, Phase.CANCEL, 35, 1);
+			WarpAnchorRiftClient.receive(level, cancel);
+			WarpAnchorRiftClient.receive(level, cancel);
+			verify(first).scale(doubleThat(scale -> Math.abs(scale - 0.85) < 1e-6));
+			verify(first).release();
+			WarpAnchorRiftClient.receive(level, new WarpAnchorRift(Level.OVERWORLD, id, HOME, Phase.OPEN, 40, 2));
+			WarpAnchorRiftClient.receive(level, cancel);
+			verifyNoInteractions(second);
+			WarpAnchorRiftClient.receive(level, new WarpAnchorRift(Level.OVERWORLD, id, HOME, Phase.OPEN, 45, 3));
+			verify(second).release();
+			WarpAnchorRiftClient.receive(level, new WarpAnchorRift(Level.OVERWORLD, id, HOME, Phase.TRANSFER, 145, 3));
+			verify(third).scale(1);
+		} finally {
+			WarpAnchorRiftClient.clear();
+		}
+		verify(third).release();
 	}
 
 	@Test void editableAnchorRecordsAndReturnsWithExactPoseEvenInCreative() {
