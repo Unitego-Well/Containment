@@ -1,11 +1,16 @@
 package org.unitego.smoke;
 
 import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.logging.LogUtils;
+import java.util.ArrayList;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.font.TextRenderable;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -31,6 +36,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.unitego.containment.ChallengeDisplay;
@@ -47,6 +53,8 @@ import org.unitego.seedoflight.api.client.horde.HordeVisualDefinition;
 import org.unitego.seedoflight.api.client.horde.RegionBox;
 import org.unitego.seedoflight.api.combat.CommandSkills;
 import org.unitego.seedoflight.api.horde.HordeWave;
+import org.unitego.seedoflight.api.text.TextEffects;
+import org.unitego.seedoflight.api.text.TextLayer;
 import org.unitego.seedoflight.api.transform.LcTransform;
 import org.unitego.seedoflight.api.virtue.VirtueType;
 import org.unitego.seedoflight.api.virtue.Virtues;
@@ -68,7 +76,6 @@ import java.util.concurrent.TimeUnit;
 
 @Mod(value = "containment_smoke", dist = Dist.CLIENT)
 public final class ClientSmoke {
-	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, RETIRE, CAN, DRINK, SAVE, DONE }
 	private static final Identifier CAN = Identifier.parse("lobecorp:canned_enkephalin");
 	private static final Identifier VIRTUAL = Identifier.parse("containment_smoke:child");
 	private static final Logger LOGGER = LogUtils.getLogger();
@@ -172,6 +179,44 @@ public final class ClientSmoke {
 		LOGGER.info("SMOKE Horde split texture resized, updated and released");
 	}
 
+	private static void checkWorldVisuals(Minecraft game) {
+		checkSplitTexture(game.player.position());
+		checkTextLayers(game.font);
+		var placement = new SdfPlacement(game.player.position(), SdfPlacement.identity().rotation(), 1);
+		if (WorldEffects.play(Identifier.parse("containment_smoke:missing"), placement, 5)) {
+			throw new IllegalStateException("Missing effect did not fall back");
+		}
+		boolean photon = Boolean.getBoolean("containment.smokePhoton");
+		if (photon != ModList.get().isLoaded("photon") || photon != WorldEffects.play(
+				Identifier.parse("containment_smoke:first_effect"), placement, 5)) {
+			throw new IllegalStateException("Wrong Photon playback result");
+		}
+		LOGGER.info("SMOKE Photon playback={} missing resource fallback=true", photon);
+	}
+
+	private static void checkTextLayers(Font font) {
+		var label = TextEffects.layers(Component.literal("Q"), new TextLayer.Outline(0xaa2266, true));
+		var glyphs = new ArrayList<TextRenderable.Styled>();
+		font.prepareText(label.getVisualOrderText(), 0, 0, -1, false, false, 0).visit(new Font.GlyphVisitor() {
+			@Override public void acceptGlyph(TextRenderable.Styled glyph) { glyphs.add(glyph); }
+			@Override public void acceptEffect(TextRenderable effect) { throw new AssertionError("Unexpected decoration"); }
+		});
+		if (glyphs.size() != 1) throw new IllegalStateException("Expected a single outlined glyph");
+
+		var glyph = glyphs.getFirst();
+		var pipeline = glyph.renderType(Font.DisplayMode.SEE_THROUGH, false).pipeline();
+		if (!pipeline.getLocation().getPath().startsWith("generated/text_stack_")) {
+			throw new IllegalStateException("Missing outline pipeline " + pipeline.getLocation());
+		}
+
+		var vertices = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, pipeline.getVertexFormat());
+		glyph.render(new Matrix4f(), vertices, 0xF000F0, true);
+		try (var mesh = vertices.buildOrThrow()) {
+			if (mesh.drawState().indexCount() == 0) throw new IllegalStateException("Empty outline");
+		}
+		LOGGER.info("SMOKE text outline pipeline={} vertices ready", pipeline.getLocation());
+	}
+
 	private void tick(ClientTickEvent.Post event) {
 		if (phase == Phase.DONE) return;
 		var game = Minecraft.getInstance();
@@ -215,17 +260,7 @@ public final class ClientSmoke {
 				var server = game.getSingleplayerServer();
 				if (game.player == null || game.level == null || game.screen != null || server == null) return;
 				LOGGER.info("SMOKE joined dimension={}", game.level.dimension());
-				checkSplitTexture(game.player.position());
-				var placement = new SdfPlacement(game.player.position(), SdfPlacement.identity().rotation(), 1);
-				if (WorldEffects.play(Identifier.parse("containment_smoke:missing"), placement, 5)) {
-					throw new IllegalStateException("Missing effect did not fall back");
-				}
-				boolean photon = Boolean.getBoolean("containment.smokePhoton");
-				if (photon != ModList.get().isLoaded("photon") || photon != WorldEffects.play(
-						Identifier.parse("containment_smoke:first_effect"), placement, 5)) {
-					throw new IllegalStateException("Wrong Photon playback result");
-				}
-				LOGGER.info("SMOKE Photon playback={} missing resource fallback=true", photon);
+				checkWorldVisuals(game);
 				var supervisor = game.player.getUUID();
 				parent = server.submit(() -> {
 					var player = Objects.requireNonNull(server.getPlayerList().getPlayer(supervisor));
@@ -556,4 +591,6 @@ public final class ClientSmoke {
 		KeyMapping.click(mapping.getDefaultKey());
 		phase = Phase.CAMERA;
 	}
+
+	private enum Phase { TITLE, CREATE, JOIN, TRACK, CONTENT, BACK, CAMERA, SKILL, EFFECT, RETURN, EQUIP, CUT, HAND, STARS, RETIRE, CAN, DRINK, SAVE, DONE }
 }
